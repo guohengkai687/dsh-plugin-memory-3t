@@ -35,6 +35,24 @@ test('llm(v0.10.0): sessionRouteOf 读 agent.session.header.config', () => {
   assert.equal(sessionRouteOf(undefined), undefined)
 })
 
+test('llm(v0.10.3): sessionRouteOf 兜底 agent.options（实测 headless header 无 config）', () => {
+  // 真实形态：session.header = { version, id, createdAt, cwd, isSeeded }，路由在 agent.options
+  const agent = { session: { header: { version: 1, id: 's-1', createdAt: '2026-12-03T00:00:00.000Z', cwd: 'D:/ws', isSeeded: false } }, options: { provider: 'deepseek-official', model: 'deepseek-flash' } }
+  assert.deepEqual(sessionRouteOf(agent), { provider: 'deepseek-official', model: 'deepseek-flash' })
+  // header.config 优先于 agent.options
+  assert.deepEqual(
+    sessionRouteOf({ ...agent, session: { header: { config: { provider: 'a', model: 'b' } } } }),
+    { provider: 'a', model: 'b' },
+  )
+  // session.config 次之
+  assert.deepEqual(
+    sessionRouteOf({ session: { config: { provider: 'c', model: 'd' } }, options: { provider: 'a', model: 'b' } }),
+    { provider: 'c', model: 'd' },
+  )
+  // options 里缺 model → undefined
+  assert.equal(sessionRouteOf({ options: { provider: 'x' } }), undefined)
+})
+
 test('llm(v0.10.0): resolveRoute 显式配置 > 会话 > none', () => {
   const explicit = resolveRoute({
     service: {},

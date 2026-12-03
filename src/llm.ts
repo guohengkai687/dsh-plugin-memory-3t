@@ -72,12 +72,14 @@ export function sessionRouteOf(agent: unknown): LlmRoute | undefined {
   if (!isRecord(agent)) return undefined
   const session = isRecord(agent.session) ? agent.session : undefined
   const header = session !== undefined && isRecord(session.header) ? session.header : undefined
-  // v0.10.3：不同 DSH 版本把会话模型放在 session.header.config / session.config / agent.config，
-  // 逐层找第一个同时有 provider+model 的配置。
+  // v0.10.3：不同 DSH 版本把会话模型放在不同位置，逐层找第一个 provider+model 齐全的配置。
+  // 实测（2026-12-03，headless 探针）：session.header 只有 {version,id,createdAt,cwd,isSeeded}，
+  // 真正的路由在 **agent.options = { provider, model }**。
   const candidates: unknown[] = [
     header !== undefined ? header.config : undefined,
     session !== undefined ? session.config : undefined,
     agent.config,
+    agent.options,
   ]
   for (const candidate of candidates) {
     if (!isRecord(candidate)) continue

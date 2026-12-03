@@ -351,7 +351,11 @@ export class EvolveEngine {
         ctx.drafts = await this.reflectWithLlm(ctx, candidates)
         ctx.report.reflect.mode = 'llm'
         ctx.report.reflect.drafts = ctx.drafts.length
-        notes.push(`LLM 提炼 ${ctx.drafts.length} 条 L3 草案（${ctx.llm.route.provider}/${ctx.llm.route.model}）`)
+        notes.push(
+          ctx.drafts.length === 0
+            ? `LLM 判断本周没有值得长期保留的内容（${ctx.llm.route.provider}/${ctx.llm.route.model}）`
+            : `LLM 提炼 ${ctx.drafts.length} 条 L3 草案（${ctx.llm.route.provider}/${ctx.llm.route.model}）`,
+        )
         return
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
@@ -424,7 +428,8 @@ export class EvolveEngine {
         score: source.score,
       })
     }
-    if (drafts.length === 0) throw new Error('LLM 没有给出可用条目')
+    // v0.10.3：空数组是合法结果（模型判断本周没有值得长期保留的内容），
+    // 不能抛错——否则会回退启发式，把模型明确判定"不值得留"的候选又写进库。
     return drafts
   }
 

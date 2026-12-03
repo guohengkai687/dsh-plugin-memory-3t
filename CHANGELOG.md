@@ -14,16 +14,17 @@
 
 ### 修复
 
-- **LLM 服务解析（真 bug）**：实体机周报 4 次 `source:"none"`。根因是 llm 服务挂在 agent 作用域，根 `ctx` 取不到。`resolveLlmService()` 现按 目标 → `target.agent` → `agent.ctx` → `target.ctx` 依次探测（反射读优先、属性访问兜底、异常不外泄）；`handleSessionStart` 缓存 `latestLlmService`，懒触发与手动 `op=evolve` 都用它；另加 `ctx.reflect`/`ctx.root` 兜底探测、会话路由按 `session.header.config → session.config → agent.config` 多路径解析；拿不到模型时记一条 info 日志**并落一条 info 诊断**（`origin=evolve`，写明 service/route 哪一层缺失），实机排查不用翻进程日志（`src/llm.ts`、`src/index.ts`）。
+- **LLM 服务解析（真 bug）**：实体机周报 4 次 `source:"none"`。根因是 llm 服务挂在 agent 作用域，根 `ctx` 取不到。`resolveLlmService()` 现按 目标 → `target.agent` → `agent.ctx` → `target.ctx` 依次探测（反射读优先、属性访问兜底、异常不外泄）；`handleSessionStart` 缓存 `latestLlmService`，懒触发与手动 `op=evolve` 都用它；另加 `ctx.reflect`/`ctx.root` 兜底探测、会话路由按 `session.header.config → session.config → agent.config → **agent.options**` 多路径解析（2026-12-03 用 headless 实机探针确认：DSH 的 `session.header` 只有 `{version,id,createdAt,cwd,isSeeded}`，真正的 `{provider,model}` 在 `agent.options` 里）；拿不到模型时记一条 info 日志**并落一条 info 诊断**（`origin=evolve`，写明 service/route 哪一层缺失），实机排查不用翻进程日志（`src/llm.ts`、`src/index.ts`）。
 - **dry-run 推进调度状态（真 bug）**：`runEvolution()` 原来无条件 `updateEvolveState({ lastRunAt, runs+1 })`，预览一次就把真实演化推迟一个周期（实机：dryRun 后 `runs 5→6`）。现在 dryRun 直接返回报告：不占租约、不写 `running`、不改 `lastRunAt/runs`（`src/evolve.ts`）。
 - **`[evolve]` 提交从未产生（真 bug）**：演化写入先被防抖 `[dev-memory] auto` 提交抢走，等 `flushVcs('[evolve] …')` 时 pending 已为 0 直接返回 null。`GitVcs` 新增 `beginCommitLabel()/endCommitLabel()`：标签激活期间 `record()` 只累积、不触发防抖提交，`flushInner()` 用标签当 commit message；`runEvolution()` 用标签包住整轮演化，收尾 flush 出一条真正的 `[evolve]` 提交（`src/vcs.ts`、`src/store.ts`、`src/evolve.ts`）。
+- **LLM 返回空数组被当成失败（真 bug）**：`reflectWithLlm()` 原来在模型输出 `[]`（= 本周没有值得长期保留的内容）时抛错，触发回退启发式，把模型明确判定"不值得留"的候选又写成 L3。现在空数组是合法结果：`drafts=0`、`mode:'llm'`、不写库，周报标注「LLM 判断本周没有值得长期保留的内容」（`src/evolve.ts`）。
 - **指标口径**：周报里 `标签覆盖率 coverage` 实际是「新增条目命中已有条目的比例」，改名 **合并覆盖率（命中已有条目比例，非标签覆盖）**；`hit@5` 增加回放样本数（如 `hit@5（回放召回，2 条样本）`），避免把 1~2 条样本当稳定指标（`src/evolve.ts`）。
 
 ### 测试
 
-- `test/llm.test.mjs` 新增 1 例（agent 作用域四种取法 + 未声明 inject 抛错不外泄）。
+- `test/llm.test.mjs` 新增 2 例（agent 作用域四种取法 + 未声明 inject 抛错不外泄；`sessionRouteOf` 兜底 `agent.options` 与 header.config/session.config 优先级）。
 - `test/vcs.test.mjs` 新增 1 例（提交标签抑制防抖提交、flush 用标签消息、释放后恢复常规提交）。
-- `test/evolve.test.mjs` 更新：dry-run 不再计入 `runs`（断言 1 而非 2）、周报断言适配新指标文案。
+- `test/evolve.test.mjs` 更新：dry-run 不再计入 `runs`（断言 1 而非 2）、周报断言适配新指标文案；新增 1 例（LLM 返回 `[]` 不回退启发式）。
 - 全量 **230 tests / 230 pass / 0 fail / 0 skip**。
 
 ### 升级与观察建议

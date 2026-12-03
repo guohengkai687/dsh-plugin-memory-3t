@@ -100,7 +100,7 @@ node bin/dev-memory-evolve.mjs --root . --stages harvest,evaluate,report --windo
 |---|---|
 | 没触发 | `devmemory_status` 里 `evolve.lastRunAt`；`meta.json` 的 `evolve` 段；间隔是否 < 7 天 |
 | 跑完没变化 | 报告里的 `harvest.candidates` 数量；`minScore`/`minEvidence` 是否过高；L1 里是否真有多日重复内容（v0.10.3 起默认窗口 30 天、`minEvidence=1`，浅度使用也能出候选） |
-| LLM 没生效 | 报告 `llm {used, source, route}`；宿主是否有可用 provider；`config.evolve.llm` 是否写错。v0.10.2 及以前根 ctx 取不到 llm（服务挂在 agent 作用域），周报会一直是 `source:"none"`；升级 v0.10.3 才会真正用当前会话模型 |
+| LLM 没生效 | 报告 `llm {used, source, route}`；宿主是否有可用 provider；`config.evolve.llm` 是否写错。v0.10.2 及以前取不到 llm 服务（在 agent 作用域）；v0.10.3 起还会从 `agent.options` 读 `{provider,model}`（DSH 的 `session.header` 里没有 config）——若 `used:true` 但 `route:none`，检查 `agent.options`。另外 LLM 返回 `[]` 属正常（本周没有值得长期保留的内容），不会回退启发式 |
 | LLM 一直失败 | `report.llm.failures` + `errors`；常见原因：无 provider、额度用尽、超时（调大 `llm.timeoutMs`）、返回非 JSON |
 | 归档太多想恢复 | `devmemory_admin(op="restore", id="<id>")`；`listArchived()` 在 devmemory_status 之外用 CLI/脚本查 `spaces/archive/` |
 | 想整轮回滚 | `git log --grep='^\[evolve\]'` → `git revert <hash>` |

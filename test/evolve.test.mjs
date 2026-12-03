@@ -318,6 +318,24 @@ test('evolve(v0.10.0): LLM 提炼解析 JSON 并落库，调用计入报告', as
   assert.ok(entries.some((entry) => entry.summary === '提交统一用 pnpm'))
 })
 
+test('evolve(v0.10.3): LLM 返回空数组是合法结果，不回退启发式、不写重复条目', async (t) => {
+  const { root, store } = await makeStore(looseConfig({ stages: ['harvest', 'reflect', 'consolidate', 'report'] }))
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+  const now = new Date('2026-10-28T00:00:00.000Z')
+  await store.appendRuntime(new Date('2026-10-27T10:00:00.000Z'), '- user: 记住：所有提交必须走 pnpm，不要引入新的运行时依赖。')
+  const before = (await store.listEntries()).length
+  const llm = fakeLlm(async () => '[]')
+  const run = await runEvolution(store, store.config.evolve, { now, llm })
+  assert.ok(run !== null)
+  assert.equal(run.reflect.mode, 'llm', '空数组应保持 llm 模式')
+  assert.equal(run.reflect.drafts, 0)
+  assert.equal(run.llm.calls, 1)
+  assert.equal(run.consolidate.created.length, 0, '模型判定不值得留时不能回退启发式建条目')
+  assert.equal((await store.listEntries()).length, before)
+})
+
 test('evolve(v0.10.0): LLM 失败时回退启发式且不中断', async (t) => {
   const { root, store } = await makeStore(looseConfig({ stages: ['harvest', 'reflect', 'consolidate', 'report'] }))
   t.after(async () => {
