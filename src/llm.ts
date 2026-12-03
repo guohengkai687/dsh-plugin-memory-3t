@@ -72,11 +72,20 @@ export function sessionRouteOf(agent: unknown): LlmRoute | undefined {
   if (!isRecord(agent)) return undefined
   const session = isRecord(agent.session) ? agent.session : undefined
   const header = session !== undefined && isRecord(session.header) ? session.header : undefined
-  const config = header !== undefined && isRecord(header.config) ? header.config : undefined
-  if (config === undefined) return undefined
-  const provider = nonEmpty(config.provider)
-  const model = nonEmpty(config.model)
-  return provider !== null && model !== null ? { provider, model } : undefined
+  // v0.10.3：不同 DSH 版本把会话模型放在 session.header.config / session.config / agent.config，
+  // 逐层找第一个同时有 provider+model 的配置。
+  const candidates: unknown[] = [
+    header !== undefined ? header.config : undefined,
+    session !== undefined ? session.config : undefined,
+    agent.config,
+  ]
+  for (const candidate of candidates) {
+    if (!isRecord(candidate)) continue
+    const provider = nonEmpty(candidate.provider)
+    const model = nonEmpty(candidate.model)
+    if (provider !== null && model !== null) return { provider, model }
+  }
+  return undefined
 }
 
 /** 解析路由：显式配置 > 当前会话 > 宿主已注册的第一个 provider（不猜模型名）。 */
@@ -196,8 +205,19 @@ export function resolveLlmService(target: unknown): unknown {
     const fromAgentCtx = resolveLlmFrom((agent as Record<string, unknown>).ctx)
     if (fromAgentCtx !== undefined) return fromAgentCtx
   }
-  const fromOwnCtx = resolveLlmFrom(record.ctx)
-  if (fromOwnCtx !== undefined) return fromOwnCtx
+  // 兜底：显式走 reflect / root（部分宿主把 get 混入 ctx.reflect 而非 ctx 本身）
+  for (const node of [record.ctx, record.reflect, record.root]) {
+    if (node === null || typeof node !== 'object') continue
+    const probe = node as Record<string, unknown>
+    const fromNode = typeof probe.get === 'function' ? (() => {
+      try {
+        return (probe.get as (name: string) => unknown).call(node, 'llm')
+      } catch {
+        return undefined
+      }
+    })() : resolveLlmFrom(node)
+    if (fromNode !== undefined && fromNode !== null) return fromNode
+  }
   return undefined
 }
 

@@ -492,9 +492,13 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             defaultTimeoutMs: config.evolve.llm.timeoutMs,
           })
           if (llm === null) {
-            ctx.logger.info?.(
-              `[dev-memory] 周演化：本会话没有可用的模型服务/路由（service=${latestLlmService === undefined ? 'none' : 'yes'}），回退启发式提炼`,
-            )
+            const route = sessionRouteOf(agent) ?? latestSessionRoute
+            const detail = `service=${latestLlmService === undefined ? 'none' : 'yes'}，route=${route === undefined ? 'none' : `${route.provider}/${route.model}`}`
+            ctx.logger.info?.(`[dev-memory] 周演化：模型不可用（${detail}），回退启发式提炼`)
+            // v0.10.3：把原因落一条 info 诊断，实机观察时不依赖去找进程日志
+            void store.diag
+              .record({ level: 'info', origin: 'evolve', message: `周演化未用 LLM（${detail}）` })
+              .catch(() => undefined)
           }
           void runEvolution(store, config.evolve, { llm })
             .then((report) => {
