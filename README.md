@@ -309,7 +309,7 @@ v0.6.6 之后做了一次**真实计费口径的实测**（成本台账 `cost-me
 
 | 阶段 | 做什么 | 写什么 |
 |---|---|---|
-| harvest | 扫最近 `windowDays`（默认 7）天的 L1 流水，剔除注入噪声/系统提示，按话题聚类打分（频次 0.35 / 显式"记住·决策·教训" 0.25 / 新近度 0.20 / 新颖度 0.10 / 复现度 0.10），只留 ≥`minEvidence` 2 个独立来源且 ≥`minScore` 0.45 的候选；同时留最多 8 条用户提问给 P2 回放 | 无（只产候选） |
+| harvest | 扫最近 `windowDays`（默认 30）天的 L1 流水，剔除注入噪声/系统提示，按话题聚类打分（频次 0.35 / 显式"记住·决策·教训" 0.25 / 新近度 0.20 / 新颖度 0.10 / 复现度 0.10），只留 ≥`minEvidence` 1 个独立来源且 ≥`minScore` 0.45 的候选；同时留最多 8 条用户提问给 P2 回放 | 无（只产候选） |
 | reflect | `reflect: 'llm'`（默认）时把候选与现有 L3 标题一起交给**当前会话模型**，只收 JSON（`index/kind/summary/content/tags`）；无服务/无路由/超时/坏 JSON 自动回退启发式并记 `llm.failures` | 无 |
 | consolidate | 与现有 active L3 比 Jaccard：≥`dedupeThreshold` 0.55 **合并**（tags 并集、accesses 相加、salience 取高、`mergedFrom` 记来源）；落在 `[0.3, 0.55)` 的灰区可用 LLM 判 `MERGE/KEEP`（单轮 ≤5 次）；最后对灰区条目做**互链**（≤`link.maxLinks` 对） | L3 新建/合并 + `links` |
 | forget | `s' = clamp01(s·0.5^(Δt/90) + min(0.3, 0.05·窗口访问数))`；零访问 + 超 90 天 + salience < 0.2 的条目**归档**到 `spaces/archive/YYYY-MM/`（不删除、可恢复），单轮最多 `maxPrune` 50 条 | L3 归档 + salience 更新 |
@@ -333,12 +333,12 @@ v0.6.6 之后做了一次**真实计费口径的实测**（成本台账 `cost-me
 |---|---|---|
 | `enabled` | `true` | 关掉即完全不跑 |
 | `intervalDays` | `7` | 距上次成功运行多少天后触发 |
-| `windowDays` | `7` | 采集窗口 |
+| `windowDays` | `30` | 采集窗口（v0.10.3 起 7→30：低频工作区一周常只有 1 份流水） |
 | `dryRun` | `false` | 只出报告不写库（**建议老库首次先滚两周**） |
 | `stages` | 七项全开 | 阶段子集，如 `["harvest","report"]` |
 | `harvest.maxCandidates` | `20` | 单轮候选上限 |
 | `harvest.minScore` | `0.45` | 候选及格线（tune 开启后会被微调） |
-| `harvest.minEvidence` | `2` | 至少几个独立日期提到 |
+| `harvest.minEvidence` | `1` | 至少几个独立日期提到（v0.10.3 起 2→1） |
 | `dedupeThreshold` | `0.55`（继承 `dedupe.threshold`） | 合并阈值 |
 | `reflect` | `'llm'` | `'llm'` 用当前会话模型提炼；`'heuristic'` 纯本地 |
 | `llm.provider` / `llm.model` | `null`（= 当前会话） | 显式覆盖模型路由 |

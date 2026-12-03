@@ -416,3 +416,32 @@ test('vcs.gitDir: 等于库根被拒绝 → 降级（fail-open）', skipNoGit, a
     await rm(ws, { recursive: true, force: true })
   }
 })
+test('vcs(v0.10.3): 提交标签抑制防抖并覆盖 commit message（周演化不被打包进 auto 提交）', skipNoGit, async () => {
+  const ws = await mkdtemp(join(tmpdir(), 'dm3t-vcs-label-'))
+  try {
+    const vcs = new GitVcs(ws, { ...DEFAULT_CONFIG.vcs, debounceMs: 20 })
+    await vcs.init()
+    vcs.beginCommitLabel('[evolve] weekly 2026-12-03')
+    vcs.record('l3', 'remember')
+    vcs.record('l3', 'update')
+    // 真实写入才有东西可提交（record 只登记，不落文件）
+    await mkdir(join(ws, '.memory', 'spaces'), { recursive: true })
+    await writeFile(join(ws, '.memory', 'spaces', 'smoke.md'), '---\nid: smoke\n---\nbody\n')
+    // 标签激活期间防抖不得提交
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    const pending = await vcs.status()
+    assert.equal(pending.pendingWrites, 2)
+    const commit = await vcs.flush()
+    assert.ok(commit !== null)
+    assert.equal(commit.message, '[evolve] weekly 2026-12-03')
+    vcs.endCommitLabel()
+    // 标签释放后恢复常规提交
+    vcs.record('l2', 'note')
+    await writeFile(join(ws, '.memory', 'spaces', 'smoke2.md'), '---\nid: smoke2\n---\nbody\n')
+    const normal = await vcs.flush()
+    assert.ok(normal !== null)
+    assert.match(normal.message, /^\[dev-memory\]/)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})

@@ -157,9 +157,9 @@ export interface LlmHostContext {
  * `ctx.get('llm')`，失败再退化为属性访问并吞掉异常——拿不到就当"没有模型"，
  * 由调用方回退启发式。
  */
-export function resolveLlmService(ctx: unknown): unknown {
-  if (ctx === null || typeof ctx !== 'object') return undefined
-  const host = ctx as LlmHostContext
+function resolveLlmFrom(node: unknown): unknown {
+  if (node === null || typeof node !== 'object') return undefined
+  const host = node as LlmHostContext
   if (typeof host.get === 'function') {
     try {
       const viaGet = host.get('llm')
@@ -169,10 +169,36 @@ export function resolveLlmService(ctx: unknown): unknown {
     }
   }
   try {
-    return host.llm
+    const viaProp = host.llm
+    if (viaProp !== undefined && viaProp !== null) return viaProp
   } catch {
-    return undefined
+    // 未声明 inject 时属性访问会抛错 → 视为该层没有服务
   }
+  return undefined
+}
+
+/**
+ * v0.10.3：安全取宿主 llm 服务，支持 agent 作用域。
+ *
+ * 实测（v0.10.0–0.10.2）根 ctx 上拿不到 llm：周报 4 次都是 `llm.source = "none"`，
+ * 而 DSH 的 llm 服务挂在 agent 作用域（`agent.ctx`）。这里依次探测
+ * 目标自身 → `target.agent` → `agent.ctx` → `target.ctx`，任一层拿到即返回。
+ */
+export function resolveLlmService(target: unknown): unknown {
+  const direct = resolveLlmFrom(target)
+  if (direct !== undefined) return direct
+  if (target === null || typeof target !== 'object') return undefined
+  const record = target as Record<string, unknown>
+  const agent = record.agent
+  if (agent !== null && typeof agent === 'object') {
+    const fromAgent = resolveLlmFrom(agent)
+    if (fromAgent !== undefined) return fromAgent
+    const fromAgentCtx = resolveLlmFrom((agent as Record<string, unknown>).ctx)
+    if (fromAgentCtx !== undefined) return fromAgentCtx
+  }
+  const fromOwnCtx = resolveLlmFrom(record.ctx)
+  if (fromOwnCtx !== undefined) return fromOwnCtx
+  return undefined
 }
 
 /**

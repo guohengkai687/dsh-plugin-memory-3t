@@ -210,6 +210,12 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   /** v0.10.0：最近一次会话的模型路由（手动 op=evolve 时作为「当前会话模型」的默认值）。 */
   let latestSessionRoute: LlmRoute | undefined
   /**
+   * v0.10.3：最近一次从 agent 作用域解析到的 llm 服务。
+   * 实测根 ctx 上没有 llm（v0.10.0–0.10.2 周报全部 source=none），agent.ctx 里才有；
+   * 懒触发与手动 op=evolve 都用它，拿不到就回退启发式。
+   */
+  let latestLlmService: unknown
+  /**
    * 库根 → 已建实例的缓存（v0.6.3）。
    *
    * 必须缓存**实例本身**，不能只记"该根已 init 过"：库根 A→B→A 来回切换时，
@@ -396,6 +402,8 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       const parent = parentSessionOf(agent)
       const previous = agentViews.get(agent)
       latestSessionRoute = sessionRouteOf(agent) ?? latestSessionRoute
+      // v0.10.3：llm 服务挂在 agent 作用域——先按 agent 解析，再退回根 ctx
+      latestLlmService = resolveLlmService(agent) ?? resolveLlmService(ctx) ?? latestLlmService
       // 1) 按会话真实工作区绑定库根（subagent 通常同工作区 → 命中 storeCache 实例，开销可忽略）
       const { store, engine } = ensureStore(sessionCwdOf(agent), { sessionContext: true })
       // 1.5) v0.6.5：冷启动 seed（**默认关**）。开启后库为空即自动生成项目骨架，
@@ -477,12 +485,17 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
         // 绝不能让演化触发把会话启动边搞挂（v0.10.0 曾抛 without inject 并整体中断）。
         try {
           const llm = createLlmClient({
-            service: resolveLlmService(ctx),
+            service: latestLlmService,
             explicit: config.evolve.llm,
-            session: sessionRouteOf(agent),
+            session: sessionRouteOf(agent) ?? latestSessionRoute,
             defaultMaxTokens: config.evolve.llm.maxTokens,
             defaultTimeoutMs: config.evolve.llm.timeoutMs,
           })
+          if (llm === null) {
+            ctx.logger.info?.(
+              `[dev-memory] 周演化：本会话没有可用的模型服务/路由（service=${latestLlmService === undefined ? 'none' : 'yes'}），回退启发式提炼`,
+            )
+          }
           void runEvolution(store, config.evolve, { llm })
             .then((report) => {
               if (report !== null) {
@@ -659,7 +672,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       llmFactory: () => {
         try {
           return createLlmClient({
-            service: resolveLlmService(ctx),
+            service: latestLlmService ?? resolveLlmService(ctx),
             explicit: config.evolve.llm,
             session: latestSessionRoute,
             defaultMaxTokens: config.evolve.llm.maxTokens,

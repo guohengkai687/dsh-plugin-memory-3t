@@ -229,6 +229,8 @@ export class GitVcs {
   private pending = 0
   private readonly recent: string[] = []
   private timer: NodeJS.Timeout | null = null
+  /** v0.10.3：显式提交标签（周演化批次用），非空时抑制防抖自动提交并覆盖 commit message。 */
+  private commitLabel: string | null = null
   private chain: Promise<unknown> = Promise.resolve()
   /** 最近一次 git 故障信息（v0.4 起对外公开，供诊断记录读取）。 */
   lastError: string | null = null
@@ -397,6 +399,24 @@ export class GitVcs {
 
   // ---------------------------------------------------------------- 写入登记与提交
 
+  /**
+   * v0.10.3：把一批写入归到指定的提交标签下。
+   * 激活期间 record() 只累积、不触发防抖自动提交，flushInner 直接用标签当 commit message。
+   * 用于周演化：否则演化写到一半就被 `[dev-memory] auto` 抢先提交，`[evolve]` 提交永远为空。
+   */
+  beginCommitLabel(label: string): void {
+    this.commitLabel = label
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+  }
+
+  /** v0.10.3：结束提交标签（之后恢复常规防抖提交）。 */
+  endCommitLabel(): void {
+    this.commitLabel = null
+  }
+
   /** 写操作登记（所有 store 写路径调用）。只计数并触发防抖，不实际提交。 */
   record(layer: VcsLayer, op: string): void {
     if (!this.ready) return
@@ -404,6 +424,8 @@ export class GitVcs {
     this.recent.push(`${layer}: ${op}`)
     if (this.recent.length > 12) this.recent.splice(0, this.recent.length - 12)
     if (!this.config.autoCommit) return
+    // v0.10.3：演化批次进行中不触发自动提交，攒到 endCommitLabel 后的显式 flush
+    if (this.commitLabel !== null) return
     if (this.timer === null) {
       this.timer = setTimeout(() => {
         this.timer = null
@@ -427,7 +449,8 @@ export class GitVcs {
 
   private async flushInner(reason?: string): Promise<{ hash: string; message: string } | null> {
     if (!this.ready || this.pending === 0) return null
-    const message = buildCommitMessage(this.recent, reason)
+    // v0.10.3：提交标签优先于 auto 消息，保证周演化产生一条 `[evolve]` 提交
+    const message = this.commitLabel ?? buildCommitMessage(this.recent, reason)
     this.recent.length = 0
     this.pending = 0
     try {

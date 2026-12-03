@@ -89,6 +89,8 @@ export interface EvolveReport {
     indexKBPerEntry: number | null
     hitAt5: number | null
     wasteAt5: number | null
+    /** v0.10.3：回放样本数——hit@5 只基于 1~2 条问句时不要当稳定指标看。 */
+    hitSamples: number | null
   }
   audit: EvolveAudit
   tune: TuneOutcome
@@ -206,7 +208,7 @@ export class EvolveEngine {
       reflect: { drafts: 0, mode: this.config.reflect === 'llm' && llm !== null ? 'llm' : 'heuristic' },
       consolidate: { created: [], merged: [], skipped: 0, linked: [] },
       forget: { decayed: 0, archived: [], skipped: 0 },
-      metrics: { entries: 0, churn: 0, coverage: 0, archiveRate: 0, indexKBPerEntry: null, hitAt5: null, wasteAt5: null },
+      metrics: { entries: 0, churn: 0, coverage: 0, archiveRate: 0, indexKBPerEntry: null, hitAt5: null, wasteAt5: null, hitSamples: null },
       audit: { duplicates: 0, orphans: 0, tagCoverage: 0, stale: 0 },
       tune: { applied: false, minScore: thresholds.minScore, dedupeThreshold: thresholds.dedupeThreshold, action: 'skipped' },
       llm: {
@@ -671,6 +673,7 @@ export class EvolveEngine {
     const wasteAt5 = waste / queries.length
     ctx.report.metrics.hitAt5 = Math.round(hitAt5 * 1000) / 1000
     ctx.report.metrics.wasteAt5 = Math.round(wasteAt5 * 1000) / 1000
+    ctx.report.metrics.hitSamples = queries.length
     notes.push(`回放 ${queries.length} 条问句：hit@5 ${Math.round(hitAt5 * 100)}% / waste@5 ${Math.round(wasteAt5 * 100)}%`)
   }
 
@@ -852,10 +855,10 @@ export function renderWeeklyReview(input: {
     '|---|---|',
     `| L3 条目 | ${report.metrics.entries} |`,
     `| 变更率 churn | ${pct(report.metrics.churn)} |`,
-    `| 标签覆盖率 coverage | ${pct(report.metrics.coverage)} |`,
+    `| 合并覆盖率（命中已有条目比例，非标签覆盖） | ${pct(report.metrics.coverage)} |`,
     `| 归档率 archiveRate | ${pct(report.metrics.archiveRate)} |`,
     `| 索引体积/条目 | ${report.metrics.indexKBPerEntry === null ? 'n/a' : `${report.metrics.indexKBPerEntry} KB`} |`,
-    `| hit@5（回放召回） | ${num(report.metrics.hitAt5)} |`,
+    `| hit@5（回放召回${report.metrics.hitSamples === null ? '' : `，${report.metrics.hitSamples} 条样本`}） | ${num(report.metrics.hitAt5)} |`,
     `| waste@5（低分占比） | ${num(report.metrics.wasteAt5)} |`,
     '',
     '## 变更',
@@ -886,7 +889,7 @@ export function renderWeeklyReview(input: {
     `- 陈旧条目（零访问且超期）：${report.audit.stale}`,
     '',
     '## 调参',
-    `- 本轮回放 ${report.metrics.hitAt5 === null ? '无样本' : `hit@5 ${num(report.metrics.hitAt5)}、waste@5 ${num(report.metrics.wasteAt5)}`}`,
+    `- 本轮回放 ${report.metrics.hitAt5 === null ? '无样本' : `hit@5 ${num(report.metrics.hitAt5)}、waste@5 ${num(report.metrics.wasteAt5)}${report.metrics.hitSamples === null ? '' : `（${report.metrics.hitSamples} 条样本）`}`}`,
     `- 动作：${report.tune.action}；minScore ${report.tune.minScore.toFixed(2)} / dedupe ${report.tune.dedupeThreshold.toFixed(2)}${report.tune.applied ? '（已落盘）' : ''}`,
     '',
     '## LLM',
@@ -911,15 +914,23 @@ export async function runEvolution(
 ): Promise<EvolveReport | null> {
   const now = options.now ?? new Date()
   if (!config.enabled) return null
+  // v0.10.3：dryRun 只出报告，不占租约、不推进 lastRunAt/runs——
+  // 否则"预览一次"就等于把真实演化推迟一个周期（实机里 dryRun 后 runs 5→6）。
+  const dryRun = options.dryRun ?? config.dryRun
   const state = store.evolveState
-  if (leaseActive(state, now)) return null
-  await store.updateEvolveState({ running: now.toISOString() })
+  if (!dryRun) {
+    if (leaseActive(state, now)) return null
+    await store.updateEvolveState({ running: now.toISOString() })
+  }
+  const label = `[evolve] weekly ${now.toISOString().slice(0, 10)}`
+  if (!dryRun) store.beginCommitLabel(label)
   try {
     const engine = new EvolveEngine(store, config)
     const report = await engine.run(options)
-    if (!report.dryRun) {
-      await store.flushVcs(`[evolve] weekly ${report.at.slice(0, 10)}`)
-    }
+    if (dryRun) return report
+    await store.flushVcs(label)
+    // 标签在 flush 之后才释放：确保演化期间被推迟的写入也归到这条 [evolve] 提交
+    store.endCommitLabel()
     await store.updateEvolveState({
       running: null,
       lastRunAt: report.at,
@@ -929,7 +940,9 @@ export async function runEvolution(
     })
     return report
   } catch (error) {
+    store.endCommitLabel()
     const message = error instanceof Error ? error.message : String(error)
+    if (dryRun) throw error
     await store.updateEvolveState({
       running: null,
       lastRunAt: new Date().toISOString(),

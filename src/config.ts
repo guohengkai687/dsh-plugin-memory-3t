@@ -269,10 +269,13 @@ export const DEFAULT_CONFIG: Config = {
   evolve: {
     enabled: true,
     intervalDays: 7,
-    windowDays: 7,
+    // v0.10.3：窗口拉长到 30 天——单人/低频使用的工作区一周可能只有 1 个会话日，
+    // 7 天窗口经常只扫到 1 份流水文件、凑不出 2 个独立来源，演化长期空转。
+    windowDays: 30,
     dryRun: false,
     stages: ['harvest', 'reflect', 'consolidate', 'forget', 'evaluate', 'tune', 'report'],
-    harvest: { maxCandidates: 20, minScore: 0.45, minEvidence: 2 },
+    // v0.10.3：minEvidence 2→1——周报数据里同话题聚类即使放宽后仍常只有 1 个来源。
+    harvest: { maxCandidates: 20, minScore: 0.45, minEvidence: 1 },
     dedupeThreshold: 0.55,
     // v0.10.0：默认走 LLM（= 当前会话模型）；模型不可用时自动回退启发式
     reflect: 'llm',
@@ -403,7 +406,7 @@ export const Config = z.object({
     .object({
       enabled: z.boolean().default(true),
       intervalDays: z.number().min(1).default(7),
-      windowDays: z.number().min(1).default(7),
+      windowDays: z.number().min(1).default(30),
       dryRun: z.boolean().default(false),
       stages: z
         .array(z.union(['harvest', 'reflect', 'consolidate', 'forget', 'evaluate', 'tune', 'report']))
@@ -412,9 +415,9 @@ export const Config = z.object({
         .object({
           maxCandidates: z.number().min(1).default(20),
           minScore: z.number().min(0).max(1).default(0.45),
-          minEvidence: z.number().min(1).default(2),
+          minEvidence: z.number().min(1).default(1),
         })
-        .default({ maxCandidates: 20, minScore: 0.45, minEvidence: 2 }),
+        .default({ maxCandidates: 20, minScore: 0.45, minEvidence: 1 }),
       dedupeThreshold: z.number().min(0).max(1).default(0.55),
       reflect: z.union(['heuristic', 'llm']).default('llm'),
       llm: z
@@ -451,10 +454,10 @@ export const Config = z.object({
     .default({
       enabled: true,
       intervalDays: 7,
-      windowDays: 7,
+      windowDays: 30,
       dryRun: false,
       stages: ['harvest', 'reflect', 'consolidate', 'forget', 'evaluate', 'tune', 'report'],
-      harvest: { maxCandidates: 20, minScore: 0.45, minEvidence: 2 },
+      harvest: { maxCandidates: 20, minScore: 0.45, minEvidence: 1 },
       dedupeThreshold: 0.55,
       reflect: 'llm',
       llm: { provider: null, model: null, maxTokens: 800, timeoutMs: 60_000 },

@@ -163,7 +163,7 @@ test('evolve(v0.9.0): evolutionDue / leaseActive / pickTags / 周报渲染', () 
       reflect: { drafts: 1, mode: 'llm' },
       consolidate: { created: ['ctx-1'], merged: [{ id: 'ctx-2', from: 'x', how: 'semantic' }], skipped: 0, linked: [{ a: 'ctx-1', b: 'ctx-3' }] },
       forget: { decayed: 1, archived: [], skipped: 0 },
-      metrics: { entries: 2, churn: 0.5, coverage: 1, archiveRate: 0, indexKBPerEntry: 1.2, hitAt5: 0.75, wasteAt5: 0.25 },
+      metrics: { entries: 2, churn: 0.5, coverage: 1, archiveRate: 0, indexKBPerEntry: 1.2, hitAt5: 0.75, wasteAt5: 0.25, hitSamples: 2 },
       audit: { duplicates: 1, orphans: 2, tagCoverage: 0.5, stale: 0 },
       tune: { applied: true, minScore: 0.41, dedupeThreshold: 0.55, action: 'lower-minScore' },
       llm: { used: true, source: 'session', route: 'deepseek/deepseek-chat', calls: 2, failures: 0 },
@@ -174,7 +174,8 @@ test('evolve(v0.9.0): evolutionDue / leaseActive / pickTags / 周报渲染', () 
   assert.match(markdown, /# 周复盘 2026-10-28/)
   assert.match(markdown, /dry-run/)
   assert.match(markdown, /ctx-1/)
-  assert.match(markdown, /hit@5（回放召回） \| 75%/)
+  assert.match(markdown, /hit@5（回放召回，2 条样本） \| 75%/)
+  assert.match(markdown, /合并覆盖率（命中已有条目比例，非标签覆盖）/)
   assert.match(markdown, /deepseek\/deepseek-chat/)
   assert.match(markdown, /lower-minScore/)
 })
@@ -213,7 +214,7 @@ test('evolve(v0.9.0): dry-run 不写库，正式运行写 L3 + 周报 + 演化�
 
   const state = store.evolveState
   assert.equal(state.running, null)
-  assert.equal(state.runs, 2, 'dry-run 与正式运行各计一次')
+  assert.equal(state.runs, 1, 'v0.10.3：dry-run 不再推进调度状态，只有正式运行计一次')
   assert.equal(state.lastOutcome, 'ok')
   assert.equal(state.lastRunAt, run.at)
 })

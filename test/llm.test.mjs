@@ -114,3 +114,26 @@ test('llm(v0.10.1): resolveLlmService 优先反射读，属性访问抛错也不
   assert.equal(resolveLlmService(null), undefined)
   assert.equal(resolveLlmService('x'), undefined)
 })
+
+test('llm(v0.10.3): resolveLlmService 支持 agent 作用域（实测 llm 只挂在 agent.ctx）', () => {
+  const service = { prepareCall: async () => ({ config: {}, async *stream() {} }) }
+
+  // agent.ctx 用反射读（Cordis 正规入口）
+  assert.equal(resolveLlmService({ agent: { ctx: { get: () => service } } }), service)
+  // agent.ctx 用属性访问
+  assert.equal(resolveLlmService({ agent: { ctx: { llm: service } } }), service)
+  // agent 自身挂 llm
+  assert.equal(resolveLlmService({ agent: { llm: service } }), service)
+  // 插件自身 ctx
+  assert.equal(resolveLlmService({ ctx: { llm: service } }), service)
+  // 全都没有 → undefined（调用方回退启发式）
+  assert.equal(resolveLlmService({ agent: {} }), undefined)
+  // agent.ctx 未声明 inject 抛错也不能外泄
+  const hostile = { agent: { ctx: {} } }
+  Object.defineProperty(hostile.agent.ctx, 'llm', {
+    get() {
+      throw new Error('cannot get property "llm" without inject')
+    },
+  })
+  assert.equal(resolveLlmService(hostile), undefined)
+})

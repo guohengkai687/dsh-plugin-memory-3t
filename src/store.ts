@@ -423,6 +423,16 @@ export class MemoryStore {
     return this.vcs.flush(reason)
   }
 
+  /** v0.10.3：把一批写库动作归到指定提交标签（周演化用，保证产生 `[evolve]` 提交）。 */
+  beginCommitLabel(label: string): void {
+    this.vcs.beginCommitLabel(label)
+  }
+
+  /** v0.10.3：结束提交标签，恢复正常防抖提交。 */
+  endCommitLabel(): void {
+    this.vcs.endCommitLabel()
+  }
+
   // ---------------------------------------------------------------- 向量（embedding，纯增强）
 
   private async upsertVector(docKey: string, text: string): Promise<void> {

@@ -3,6 +3,34 @@
 本文件记录 dsh-plugin-memory-3t 的版本变更。版本号与 `package.json` / `src/shared.ts`
 的 `PLUGIN_VERSION` 一致（`test/version.test.mjs` 断言），发版打 `v<version>` tag。
 
+## v0.10.3 — 2026-12-03
+
+**主题：周演化实机复盘后的配置与行为修正**——12 天实机数据显示 4 次周报的 LLM 全是 `source:none`（LLM 提炼从未生效），dry-run 预览会把真实演化推迟一周，周报声称的 `[evolve]` 提交实际 0 条，多会话日的低频工作区经常空转。本轮全部在本地修复与冒烟，**未推送 GitHub**。
+
+### 配置调整
+
+- `evolve.windowDays` 默认 7 → **30**：单人/低频工作区一周可能只有 1 个会话日，7 天窗口常常只扫到 1 份流水、凑不出 2 个来源。
+- `evolve.harvest.minEvidence` 默认 2 → **1**：同话题聚类后仍常只有 1 个来源，硬性要求 2 个导致永远没有候选。
+
+### 修复
+
+- **LLM 服务解析（真 bug）**：实体机周报 4 次 `source:"none"`。根因是 llm 服务挂在 agent 作用域，根 `ctx` 取不到。`resolveLlmService()` 现按 目标 → `target.agent` → `agent.ctx` → `target.ctx` 依次探测（反射读优先、属性访问兜底、异常不外泄）；`handleSessionStart` 缓存 `latestLlmService`，懒触发与手动 `op=evolve` 都用它；拿不到模型时记一条 info 日志说明回退启发式（`src/llm.ts`、`src/index.ts`）。
+- **dry-run 推进调度状态（真 bug）**：`runEvolution()` 原来无条件 `updateEvolveState({ lastRunAt, runs+1 })`，预览一次就把真实演化推迟一个周期（实机：dryRun 后 `runs 5→6`）。现在 dryRun 直接返回报告：不占租约、不写 `running`、不改 `lastRunAt/runs`（`src/evolve.ts`）。
+- **`[evolve]` 提交从未产生（真 bug）**：演化写入先被防抖 `[dev-memory] auto` 提交抢走，等 `flushVcs('[evolve] …')` 时 pending 已为 0 直接返回 null。`GitVcs` 新增 `beginCommitLabel()/endCommitLabel()`：标签激活期间 `record()` 只累积、不触发防抖提交，`flushInner()` 用标签当 commit message；`runEvolution()` 用标签包住整轮演化，收尾 flush 出一条真正的 `[evolve]` 提交（`src/vcs.ts`、`src/store.ts`、`src/evolve.ts`）。
+- **指标口径**：周报里 `标签覆盖率 coverage` 实际是「新增条目命中已有条目的比例」，改名 **合并覆盖率（命中已有条目比例，非标签覆盖）**；`hit@5` 增加回放样本数（如 `hit@5（回放召回，2 条样本）`），避免把 1~2 条样本当稳定指标（`src/evolve.ts`）。
+
+### 测试
+
+- `test/llm.test.mjs` 新增 1 例（agent 作用域四种取法 + 未声明 inject 抛错不外泄）。
+- `test/vcs.test.mjs` 新增 1 例（提交标签抑制防抖提交、flush 用标签消息、释放后恢复常规提交）。
+- `test/evolve.test.mjs` 更新：dry-run 不再计入 `runs`（断言 1 而非 2）、周报断言适配新指标文案。
+- 全量 **230 tests / 230 pass / 0 fail / 0 skip**。
+
+### 升级与观察建议
+
+- 本轮**只在本地构建冒烟**，未推送 GitHub；重启 DSH 后生效。
+- 重启后第一次会话启动会因 `windowDays=30` 把最近 30 天的流水重新纳入 harvest，可能首次产出若干 L3 与一条 `[evolve]` 提交；建议先 `devmemory_admin(op="evolve", dryRun=true)` 看报告，再放开正式运行。
+
 ## v0.10.2 — 2026-11-11
 
 **主题：修 v0.10.1 带出来的一处平台相关回归**——v0.10.1 的 CI 在 Linux runner 上失败，原因是兜底候选路径用了 `path.join`，在非 Windows 上分隔符变成 `/`，候选变成 `C:\Program Files/Git/cmd/git.exe`（本机 Windows 测不出来，因为默认分隔符就是 `\`）。

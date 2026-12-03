@@ -99,14 +99,16 @@ node bin/dev-memory-evolve.mjs --root . --stages harvest,evaluate,report --windo
 | 现象 | 查什么 |
 |---|---|
 | 没触发 | `devmemory_status` 里 `evolve.lastRunAt`；`meta.json` 的 `evolve` 段；间隔是否 < 7 天 |
-| 跑完没变化 | 报告里的 `harvest.candidates` 数量；`minScore`/`minEvidence` 是否过高；L1 里是否真有多日重复内容 |
-| LLM 没生效 | 报告 `llm {used, source, route}`；宿主是否有可用 provider；`config.evolve.llm` 是否写错 |
+| 跑完没变化 | 报告里的 `harvest.candidates` 数量；`minScore`/`minEvidence` 是否过高；L1 里是否真有多日重复内容（v0.10.3 起默认窗口 30 天、`minEvidence=1`，浅度使用也能出候选） |
+| LLM 没生效 | 报告 `llm {used, source, route}`；宿主是否有可用 provider；`config.evolve.llm` 是否写错。v0.10.2 及以前根 ctx 取不到 llm（服务挂在 agent 作用域），周报会一直是 `source:"none"`；升级 v0.10.3 才会真正用当前会话模型 |
 | LLM 一直失败 | `report.llm.failures` + `errors`；常见原因：无 provider、额度用尽、超时（调大 `llm.timeoutMs`）、返回非 JSON |
 | 归档太多想恢复 | `devmemory_admin(op="restore", id="<id>")`；`listArchived()` 在 devmemory_status 之外用 CLI/脚本查 `spaces/archive/` |
 | 想整轮回滚 | `git log --grep='^\[evolve\]'` → `git revert <hash>` |
 | 阶段报错 | 报告 `errors[]`；`devmemory_admin(op="diag", level="error")` |
 | 一直没跑、`lastRunAt` 停很久 | 先看诊断里是否有 `cannot get property "llm" without inject`——v0.10.0 的缺陷（取 llm 服务方式不对，异常把懒触发整块打断），升级 v0.10.1 即可 |
 | 卡住不跑 | `meta.evolve.running` 是否残留（>10 分钟租约会自动失效；也可手工 `updateEvolveState({running:null})`） |
+| 预览后很久没再跑 | v0.10.2 及以前 `dryRun` 会推进 `lastRunAt`（预览一次=推迟一周）；v0.10.3 起 dry-run 不写任何状态 |
+| 周报说写了 `[evolve]` 提交但 `git log` 里没有 | v0.10.2 及以前演化写入会被防抖 `[dev-memory] auto` 抢走；v0.10.3 起用提交标签保证整轮归到一条 `[evolve]` 提交 |
 
 ## 成本
 

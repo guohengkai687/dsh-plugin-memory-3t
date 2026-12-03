@@ -294,6 +294,8 @@ evolve: {
 >
 > **状态（2026-10-28，v0.10.0）**：P1/P2/P3 已实现并发布 **v0.10.0**。P1 落 `src/llm.ts`（宿主 `ctx.llm.prepareCall/stream`，默认用当前会话模型，失败回退启发式）+ 语义判重（灰区 `[0.3, dedupeThreshold)` 问 MERGE/KEEP，≤5 次/轮）。P2 落 `evaluate`（回放 `recall(..., {touch:false})` 算 `hit@5/waste@5`）+ `tune`（±10% 单步、`maxDelta` 封顶、变差回滚、历史进 `meta.evolve.tuning`，默认关）。P3 落灰区互链（`links`，≤`link.maxLinks` 对/轮）+ 周报自检段（重复对/孤岛/标签覆盖率/陈旧）。`EvolveStageName` 扩到 7 个；测试 `test/llm.test.mjs`（6）+ `test/evolve.test.mjs`（13），全量 224 通过。
 
+> **状态（2026-12-03，v0.10.3，本地修待观察）**：12 天实机复盘后发现三处行为缺陷并修复——① LLM 服务改从 agent 作用域解析（此前周报 4 次 `source:"none"`，LLM 从未生效）；② `dryRun` 不再推进 `lastRunAt/runs`（此前预览一次=推迟一个周期）；③ 提交标签保证整轮演化产生真正的 `[evolve]` 提交（此前被防抖 auto 提交抢走）。同时默认 `windowDays` 7→30、`harvest.minEvidence` 2→1（低频工作区长期空转），周报指标口径改为「合并覆盖率 + hit@5 样本数」。本轮只本地构建冒烟，未推送 GitHub，先观察若干周。
+
 ## 12. 风险与开放问题
 
 1. **回放集质量**：从 L1 抓的"问句"可能包含工具回显/长 prompt，需过滤规则；否则 hit@5 不可信。
