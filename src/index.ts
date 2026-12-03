@@ -209,6 +209,8 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   let active: { store: MemoryStore; engine: DigestEngine; root: string } | null = null
   /** v0.10.0：最近一次会话的模型路由（手动 op=evolve 时作为「当前会话模型」的默认值）。 */
   let latestSessionRoute: LlmRoute | undefined
+  /** v0.10.4：最近一次会话 id——opencode-go 等 provider 需要它生成 x-opencode-session 路由头。 */
+  let latestSessionId: string | undefined
   /**
    * v0.10.3：最近一次从 agent 作用域解析到的 llm 服务。
    * 实测根 ctx 上没有 llm（v0.10.0–0.10.2 周报全部 source=none），agent.ctx 里才有；
@@ -402,6 +404,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       const parent = parentSessionOf(agent)
       const previous = agentViews.get(agent)
       latestSessionRoute = sessionRouteOf(agent) ?? latestSessionRoute
+      latestSessionId = sessionId ?? latestSessionId
       // v0.10.3：llm 服务挂在 agent 作用域——先按 agent 解析，再退回根 ctx
       latestLlmService = resolveLlmService(agent) ?? resolveLlmService(ctx) ?? latestLlmService
       // 1) 按会话真实工作区绑定库根（subagent 通常同工作区 → 命中 storeCache 实例，开销可忽略）
@@ -488,6 +491,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             service: latestLlmService,
             explicit: config.evolve.llm,
             session: sessionRouteOf(agent) ?? latestSessionRoute,
+            sessionId: sessionId ?? latestSessionId,
             defaultMaxTokens: config.evolve.llm.maxTokens,
             defaultTimeoutMs: config.evolve.llm.timeoutMs,
           })
@@ -679,6 +683,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             service: latestLlmService ?? resolveLlmService(ctx),
             explicit: config.evolve.llm,
             session: latestSessionRoute,
+            sessionId: latestSessionId,
             defaultMaxTokens: config.evolve.llm.maxTokens,
             defaultTimeoutMs: config.evolve.llm.timeoutMs,
           })

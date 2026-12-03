@@ -32,6 +32,12 @@ export interface LlmClient {
   readonly route: LlmRoute
   /** 路由来源：session（当前会话模型）/ config（显式配置）。 */
   readonly source: 'session' | 'config'
+  /**
+   * 调用所属会话 id（v0.10.4）。opencode-go 等 provider 要求请求带
+   * `x-opencode-session` 路由头，否则返回 400 `MissingSessionID`；
+   * 宿主 dsh-llm-pi-ai 会从 stream options 的 `sessionId` 生成该头。
+   */
+  readonly sessionId?: string | undefined
   complete(request: LlmRequest): Promise<string>
 }
 
@@ -50,8 +56,10 @@ export interface LlmClientOptions {
   service: unknown
   /** 配置里显式指定的路由（`evolve.llm`）。 */
   explicit?: { provider?: string | null; model?: string | null } | undefined
-  /** 当前会话的路由（`agent.session.header.config`）。 */
+  /** 当前会话的路由（`agent.session.header.config` / `agent.options`）。 */
   session?: LlmRoute | undefined
+  /** 当前会话 id（`agent.session.id`），透传给 provider 作路由头。 */
+  sessionId?: string | undefined
   defaultMaxTokens?: number
   defaultTimeoutMs?: number
 }
@@ -112,9 +120,11 @@ export function createLlmClient(options: LlmClientOptions): LlmClient | null {
   const maxTokensDefault = options.defaultMaxTokens ?? LLM_MAX_TOKENS_DEFAULT
   const timeoutDefault = options.defaultTimeoutMs ?? LLM_TIMEOUT_MS_DEFAULT
 
+  const sessionId = nonEmpty(options.sessionId) ?? undefined
   return {
     route,
     source: resolvedSource,
+    sessionId,
     async complete(request: LlmRequest): Promise<string> {
       const timeoutMs = request.timeoutMs ?? timeoutDefault
       const controller = new AbortController()
@@ -127,6 +137,8 @@ export function createLlmClient(options: LlmClientOptions): LlmClient | null {
         )
         const chunks = call.stream({
           ...call.config,
+          // opencode-go 等 provider 必需：会话级路由头（由 pi-ai 转成 x-opencode-session）
+          ...(sessionId === undefined ? {} : { sessionId }),
           system: request.system,
           messages: [{ role: 'user', content: [{ type: 'text', text: request.prompt }] }],
           signal: controller.signal,

@@ -96,6 +96,27 @@ test('llm(v0.10.0): complete 走 prepareCall + stream，拼接 text-delta', asyn
   assert.equal(seen[1].purpose, 'test', 'prepareCall 的 config 要展开进 stream 选项')
 })
 
+test('llm(v0.10.4): sessionId 透传进 stream 选项（opencode-go 需要 x-opencode-session 头）', async () => {
+  const seen = []
+  const service = fakeService([{ type: 'finish', reason: { kind: 'stop' } }], seen)
+  const client = createLlmClient({
+    service,
+    session: { provider: 'opencode-go', model: 'deepseek-v4-flash' },
+    sessionId: 'session-abc',
+  })
+  assert.ok(client !== null)
+  assert.equal(client.sessionId, 'session-abc')
+  await client.complete({ system: 'sys', prompt: 'q' })
+  assert.equal(seen[1].sessionId, 'session-abc', 'stream 选项要带 sessionId，否则 provider 报 400 MissingSessionID')
+
+  // 没有会话 id 时不应凭空塞一个 undefined 字段
+  const seen2 = []
+  const client2 = createLlmClient({ service: fakeService([{ type: 'finish', reason: { kind: 'stop' } }], seen2), session: { provider: 'p', model: 'm' } })
+  assert.ok(client2 !== null)
+  await client2.complete({ system: 'sys', prompt: 'q' })
+  assert.equal('sessionId' in seen2[1], false)
+})
+
 test('llm(v0.10.0): finish=error 抛错（供调用方回退启发式）', async () => {
   const service = fakeService([{ type: 'finish', reason: { kind: 'error', failure: { code: 'x', message: '额度用尽' } } }])
   const client = createLlmClient({ service, explicit: { provider: 'p', model: 'm' } })

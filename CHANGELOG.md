@@ -3,6 +3,29 @@
 本文件记录 dsh-plugin-memory-3t 的版本变更。版本号与 `package.json` / `src/shared.ts`
 的 `PLUGIN_VERSION` 一致（`test/version.test.mjs` 断言），发版打 `v<version>` tag。
 
+## v0.10.4 — 2026-12-03
+
+**主题：LLM 调用真正跑通（opencode-go 会话头）**。v0.10.3 修好了「路由取不到」（路由在 `agent.options`），但实机演化仍回退启发式，周报写：
+
+```
+- 使用：是；来源：session；路由：opencode-go/deepseek-v4.1-flash
+- 调用 1 次，失败 1 次
+- reflect: LLM 提炼失败，回退启发式：llm error: 400: {"type":"MissingSessionID",
+  "message":"Request is missing x-opencode-session and cannot be routed efficiently."}
+```
+
+**根因**：opencode-go 的 provider 要求每个请求带 `x-opencode-session` 路由头（`@earendil-works/pi-ai/dist/providers/opencode-headers.js`），而宿主 `dsh-llm-pi-ai` 只在 **stream options 带 `sessionId`** 时才生成该头；DSH 自己的 agent-loop 正是在请求里塞 `sessionId: this.session.id`。本插件自己拼 stream options，漏了它。
+
+**修复**：`src/llm.ts` 的 `LlmClientOptions` 增 `sessionId`，`complete()` 把它透传进 `call.stream({ ...call.config, sessionId, ... })`；`LlmClient` 暴露只读 `sessionId` 便于诊断。`src/index.ts` 在 `handleSessionStart` 记录 `latestSessionId`（`sessionIdOf(agent)`），懒触发与 `llmFactory` 都带上。
+
+**验证**（headless + `--patch` 探针，真实宿主上下文）：
+- 修前：`使用：是 / 调用 1 次，失败 1 次 / MissingSessionID` → 回退启发式。
+- 修后：`提炼模式：LLM（当前会话模型），草案 2 条`、`使用：是；来源：session；路由：deepseek-official/deepseek-flash`、`调用 1 次，失败 0 次`、`consolidate 新增 2`、git 提交 `[evolve] weekly 2026-12-03`。
+
+**测试**：`test/llm.test.mjs` 新增 1 例（`sessionId` 透传进 stream 选项；无会话 id 时不塞 `undefined` 字段）。全量 **231 tests / 231 pass / 0 fail / 0 skip**。
+
+**升级注意**：桌面应用需重启才会加载 v0.10.4；重启后若 `evolve.lastRunAt` 已到期就会立刻用当前会话模型跑一轮，可在新生周报里看到 `调用 1 次，失败 0 次`。
+
 ## v0.10.3 — 2026-12-03
 
 **主题：周演化实机复盘后的配置与行为修正**——12 天实机数据显示 4 次周报的 LLM 全是 `source:none`（LLM 提炼从未生效），dry-run 预览会把真实演化推迟一周，周报声称的 `[evolve]` 提交实际 0 条，多会话日的低频工作区经常空转。本轮全部在本地修复与冒烟，**未推送 GitHub**。
