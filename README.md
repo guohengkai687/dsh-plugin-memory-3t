@@ -108,7 +108,7 @@ dsh plugin --profile <profile> add dsh-plugin-memory-3t
 | `digest.maxMessages` | 24 | 会话消息数触发沉淀的阈值 |
 | `digest.maxPromote` | 20 | 单次 digest 提升到 L3 的条数上限（超出转 L2 笔记） |
 | `digest.maxRetries` | 2 | digest 失败补做上限 |
-| `recall.defaultLimit` | 10 | 每层最多返回条数 |
+| `recall.defaultLimit` | 5 | 每层最多返回条数（v0.10.5：10→5，实测 hit@5 100% 但 waste@5 91%，尾部命中多为噪声） |
 | `recall.minSalience` | 0.25 | L3 注入的 salience 门槛 |
 | `recall.highScore` | 0.6 | 高相关阈值（预留） |
 | `dedupe.threshold` | 0.55 | digest 去重的 token 重叠阈值 |
@@ -297,7 +297,7 @@ v0.6.6 之后做了一次**真实计费口径的实测**（成本台账 `cost-me
 | **F2** | Windows 上 L2 笔记 docKey 两侧分隔符不一致（索引侧 `l2:notes\x.md` vs 向量侧 `l2:notes/x.md`），embedding 融合对不上号 | `listMarkdownFiles()` 相对键统一 posix，三层 docKey 与向量键一致 |
 | **F3** | `index.json.dirty` 常驻 → `status()` 只读旧快照，状态块永久显示「索引快照与库内不一致」，`indexDocCount` 少报（82 vs 84） | `status()` 检测到脏标记先 `index.get(scan)` 重建再渲染；空库由 `null` 改为 `0` |
 | **F4** | 倒排把 ~40 字节 docKey 在每条 postings 里重复：82 篇库 `index.json` **1,444,099 B**、31,308 条 docKey 出现（≈18.5 KB/篇，规模化天花板） | 序号倒排：`docKeys: string[]` + `postings: { term: { docIndex: tf } }`，检索先建反查表；BM25/覆盖率/标题加权语义不变。同一快照换算 **1,444,099 → 413,536 B（0.286×，-71%）** |
-| **F6** | `meta.json` 计数落后真实库（35/24 vs 55/13）；`dist` 与源码新鲜度无校验；历史 tag 缺失 | 启动 `reconcileCounters()` 按磁盘实扫**只向上修正**；新增 `npm run verify:dist`；补 `v0.6.1`/`v0.6.4` tag（v0.7.1–0.7.3 无独立提交，不补假 tag）；版本统一 0.8.0 |
+| **F6** | `meta.json` 计数落后真实库（35/24 vs 55/13）；`dist` 与源码新鲜度无校验；历史 tag 缺失 | 启动 `reconcileCounters()` 按磁盘实扫对齐（v0.10.5 起**精确可回落**；v0.8.0 为只向上修正）；新增 `npm run verify:dist`；补 `v0.6.1`/`v0.6.4` tag（v0.7.1–0.7.3 无独立提交，不补假 tag）；版本统一 0.8.0 |
 
 > 升级提示：v0.8.0 首次访问各库时会重建 `index.json`（几十篇量级，毫秒级），`index.json` 体积随之下降；`diag/events.jsonl` 里的历史噪声不需要手工清理。
 

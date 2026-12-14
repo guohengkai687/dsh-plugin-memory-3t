@@ -556,12 +556,32 @@ export class MemoryStore {
    * 取 max 的语义是"历史上至少创建过这么多"——历史累计值无法事后精确重算，
    * 但绝不能比"当前还在库里的数量"还小；删除条目不回退，避免计数器来回抖动。
    */
+  /**
+   * v0.10.5：把 meta.counters 与库内实际文件数**精确对齐**（可增可减）。
+   *
+   * 历史：0.7.3 及以前有写入路径不 bump 计数，加上多工作区串库时期把写入记到了别人的库上，
+   * 于是 v0.8.0（F6）改成"只向上修正"。但只增不减导致归档/删除后长期虚高
+   * （实测 Harness entriesTotal 67 vs 实际 60，差的正是 7 条已归档条目）。
+   * 现在每次 store 打开都按磁盘现状重算：L3 文件数、L2 文件数、互链对数（links 总和 ÷2）。
+   */
   private async reconcileCounters(): Promise<void> {
     if (this.meta === null) return
     let entries = 0
     let notes = 0
+    let links = 0
     try {
-      entries = (await readdir(this.dirs.spaces)).filter((n) => n.endsWith('.md')).length
+      const names = (await readdir(this.dirs.spaces)).filter((n) => n.endsWith('.md'))
+      entries = names.length
+      for (const name of names) {
+        try {
+          const text = await readFile(safeJoin(this.dirs.spaces, name), 'utf8')
+          const matched = text.match(/^links:\s*\[([^\]]*)\]/mu)
+          if (matched === null) continue
+          links += (matched[1] ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '').length
+        } catch {
+          /* 单条读失败不影响计数 */
+        }
+      }
     } catch {
       /* 目录缺失 → 0 */
     }
@@ -572,17 +592,15 @@ export class MemoryStore {
     } catch {
       /* 目录缺失 → 0 */
     }
+    // 互链是双向存储的，一条链接在两端各出现一次
+    const pairs = Math.floor(links / 2)
     const counters = this.meta.counters
-    let changed = false
-    if ((counters.entriesTotal ?? 0) < entries) {
-      counters.entriesTotal = entries
-      changed = true
+    const next = { ...counters, entriesTotal: entries, notedTotal: notes, linksTotal: pairs }
+    const changed = JSON.stringify(counters) !== JSON.stringify(next)
+    if (changed) {
+      this.meta.counters = next
+      await this.writeMeta()
     }
-    if ((counters.notedTotal ?? 0) < notes) {
-      counters.notedTotal = notes
-      changed = true
-    }
-    if (changed) await this.writeMeta()
   }
 
   private async audit(op: string, detail: Record<string, unknown>): Promise<void> {

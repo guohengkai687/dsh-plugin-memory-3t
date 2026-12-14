@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_CONFIG } from '../dist/config.js'
-import { evolutionDue, leaseActive, pickTags, renderWeeklyReview, runEvolution } from '../dist/evolve.js'
+import { evolutionDue, evolutionSkipReason, leaseActive, pickTags, renderWeeklyReview, runEvolution } from '../dist/evolve.js'
 import { decaySalience, mergeInto, shouldArchive, similarity, tokenSet } from '../dist/lifecycle.js'
 import { MemoryStore } from '../dist/store.js'
 
@@ -128,6 +128,22 @@ test('evolve(v0.9.0): similarity 为 Jaccard，mergeInto 合并 tags/accesses/me
   assert.deepEqual(merged.mergedFrom, ['ctx-b'])
   assert.ok(merged.salience >= 0.8)
   assert.equal(merged.body, incoming.body)
+})
+
+test('evolve(v0.10.5): evolutionSkipReason 说明本轮为何不跑（12-10 空档的教训）', () => {
+  const now = new Date('2026-10-28T00:00:00.000Z')
+  const empty = { lastRunAt: null, running: null, runs: 0, lastOutcome: null, lastError: null }
+  // 到期（含从未运行）→ null 表示应跑
+  assert.equal(evolutionSkipReason(empty, DEFAULT_CONFIG.evolve, now), null)
+  assert.equal(evolutionSkipReason({ ...empty, lastRunAt: iso(now.getTime() - 8 * DAY) }, DEFAULT_CONFIG.evolve, now), null)
+  // 关闭 → 明确写出来
+  assert.match(evolutionSkipReason(empty, { ...DEFAULT_CONFIG.evolve, enabled: false }, now), /enabled=false/u)
+  // 租约未过期 → 说明上一轮仍在跑
+  assert.match(evolutionSkipReason({ ...empty, running: iso(now.getTime() - 60_000) }, DEFAULT_CONFIG.evolve, now), /租约/u)
+  // 未到期 → 带上"还需约 X 小时"，方便事后核对
+  const reason = evolutionSkipReason({ ...empty, lastRunAt: iso(now.getTime() - 6 * DAY) }, DEFAULT_CONFIG.evolve, now)
+  assert.match(reason, /未到期/u)
+  assert.match(reason, /还需约 24\.0 小时/u)
 })
 
 test('evolve(v0.9.0): evolutionDue / leaseActive / pickTags / 周报渲染', () => {

@@ -37,7 +37,7 @@ import { resolve } from 'node:path'
 
 import { mergeConfig, type Config } from './config.js'
 import { DigestEngine, messageText } from './digest.js'
-import { evolutionDue, runEvolution } from './evolve.js'
+import { evolutionDue, evolutionSkipReason, runEvolution } from './evolve.js'
 import { createLlmClient, resolveLlmService, sessionRouteOf, type LlmRoute } from './llm.js'
 import { NUDGE_MESSAGE, pickNudgeTarget, RecallNudgeController } from './nudge.js'
 import { approximateTokens, clampLines, clampTokens, dropReplayedPrompts, isReplayedPrompt, normalizeForDedup, renderBootBlock, renderRuntimeBlock, renderSpaceBlock, renderStatusBlock, takeWithinBudget } from './render.js'
@@ -116,7 +116,7 @@ const L1_MAX_LINES_PER_DAY = 12
 const L3_ENTRY_MAX_TOKENS = 140
 
 /** L3 注入条数上限（v0.6.6）。 */
-const L3_TOP_K = 5
+const L3_TOP_K = 3
 
 /** query 模式检索用的最近用户消息最长字符数（v0.6.6）。 */
 const L3_QUERY_MAX_CHARS = 500
@@ -483,7 +483,14 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       // 5) v0.9.0：周演化懒触发——距上次运行 ≥ intervalDays 时后台跑一次，不阻塞首步。
       //    用本会话已解析的 store（B1 教训：禁止全局 active），失败只记诊断、不影响会话。
       //    v0.10.0：默认用当前会话的大模型做提炼/语义合并；宿主没给 llm 服务就回退启发式。
-      if (config.evolve.enabled && evolutionDue(store.evolveState, config.evolve)) {
+      // v0.10.5：到期判定结果落一条 info 诊断（12-10 空档的教训：当时无法回溯为什么没跑）
+      const evolveSkip = evolutionSkipReason(store.evolveState, config.evolve)
+      if (evolveSkip !== null) {
+        void store.diag
+          .record({ level: 'info', origin: 'evolve', message: `周演化本轮未触发（${evolveSkip}）` })
+          .catch(() => undefined)
+      }
+      if (evolveSkip === null) {
         // v0.10.1：llm 服务取不到（或宿主拒绝属性访问）时一律按"没有模型"走启发式，
         // 绝不能让演化触发把会话启动边搞挂（v0.10.0 曾抛 without inject 并整体中断）。
         try {

@@ -248,7 +248,8 @@ export const DEFAULT_CONFIG: Config = {
   toolsProfile: 'core',
   embedding: { enabled: false, endpoint: 'http://localhost:11434', model: 'nomic-embed-text', timeoutMs: 3000 },
   digest: { maxMessages: 24, maxPromote: 20, maxRetries: 2 },
-  recall: { defaultLimit: 10, minSalience: 0.25, highScore: 0.6 },
+  // v0.10.5：默认召回条数 10→5——实测 hit@5 90% 但 waste@5 91%，尾部命中基本是噪声，砍半省 token
+  recall: { defaultLimit: 5, minSalience: 0.25, highScore: 0.6 },
   dedupe: { threshold: 0.55 },
   index: { rebuildAfterWrites: 50 },
   recallNudge: { enabled: false },
@@ -344,11 +345,11 @@ export const Config = z.object({
 
   recall: z
     .object({
-      defaultLimit: z.number().min(0).default(10),
+      defaultLimit: z.number().min(0).default(5),
       minSalience: z.number().min(0).default(0.25),
       highScore: z.number().min(0).default(0.6),
     })
-    .default({ defaultLimit: 10, minSalience: 0.25, highScore: 0.6 })
+    .default({ defaultLimit: 5, minSalience: 0.25, highScore: 0.6 })
     .volatile(),
 
   dedupe: z.object({ threshold: z.number().min(0).default(0.55) }).default({ threshold: 0.55 }).volatile(),

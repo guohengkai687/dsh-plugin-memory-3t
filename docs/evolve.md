@@ -99,6 +99,7 @@ node bin/dev-memory-evolve.mjs --root . --stages harvest,evaluate,report --windo
 | 现象 | 查什么 |
 |---|---|
 | 没触发 | `devmemory_status` 里 `evolve.lastRunAt`；`meta.json` 的 `evolve` 段；间隔是否 < 7 天 |
+| 到期了却没跑、又看不出原因 | v0.10.5 起每次会话启动都会在诊断里落一条 `origin=evolve` 的 info：`周演化本轮未触发（原因）`，原因会写明「开关关闭 / 上一轮租约未过期 / 未到期（已过 X 天，还需约 Y 小时）」。`devmemory_admin(op="diag", level="info")` 可直接查 |
 | 跑完没变化 | 报告里的 `harvest.candidates` 数量；`minScore`/`minEvidence` 是否过高；L1 里是否真有多日重复内容（v0.10.3 起默认窗口 30 天、`minEvidence=1`，浅度使用也能出候选） |
 | LLM 没生效 | 报告 `llm {used, source, route}`；宿主是否有可用 provider；`config.evolve.llm` 是否写错。v0.10.2 及以前取不到 llm 服务（在 agent 作用域）；v0.10.3 起还会从 `agent.options` 读 `{provider,model}`（DSH 的 `session.header` 里没有 config）——若 `used:true` 但 `route:none`，检查 `agent.options`。另外 LLM 返回 `[]` 属正常（本周没有值得长期保留的内容），不会回退启发式。若周报出现 `400 MissingSessionID / x-opencode-session`，说明 stream 选项没带 `sessionId`（v0.10.3 及以前），升级 v0.10.4 |
 | LLM 一直失败 | `report.llm.failures` + `errors`；常见原因：无 provider、额度用尽、超时（调大 `llm.timeoutMs`）、返回非 JSON |

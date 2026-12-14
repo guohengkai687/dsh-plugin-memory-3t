@@ -42,7 +42,7 @@ test('meta(v0.7.4): 新库写 schemaVersion 2，且不再写死 root / 配置快
   await rm(ws, { recursive: true, force: true })
 })
 
-test('meta(v0.7.4): v1 旧文件迁移为 v2——丢弃外部环境的 root/config，保留库自身的 createdAt/digest/counters', async () => {
+test('meta(v0.7.4): v1 旧文件迁移为 v2——丢弃外部环境的 root/config，保留库自身的 createdAt/digest（counters 按实际库对齐）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-meta-legacy-'))
   const legacyRoot = '/home/kiki/dsh work space/.memory'
   await mkdir(join(ws, '.memory'), { recursive: true })
@@ -64,7 +64,8 @@ test('meta(v0.7.4): v1 旧文件迁移为 v2——丢弃外部环境的 root/con
   assert.equal(meta.config, undefined, '过期的配置快照必须被丢弃')
   assert.equal(meta.createdAt, '2026-09-09T08:14:05.298Z', '创建时间属于库自身，必须保留')
   assert.equal(meta.digest.lastRunAt, '2026-09-23T08:28:56.545Z', 'digest 状态属于库自身，必须保留')
-  assert.deepEqual(meta.counters, { notedTotal: 23, entriesTotal: 31 })
+  // v0.10.5：counters 不再信任历史值，打开时按磁盘实际文件数精确重算（空库 → 全 0）
+  assert.deepEqual(meta.counters, { notedTotal: 0, entriesTotal: 0, linksTotal: 0 })
   assert.equal(meta.lastOpen.root, store.root, '打开环境刷新为当前环境')
   assert.notEqual(meta.lastOpen.root, legacyRoot)
   await rm(ws, { recursive: true, force: true })

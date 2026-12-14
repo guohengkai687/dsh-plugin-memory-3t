@@ -122,3 +122,32 @@ test('store.appendRuntime: 追加与读取', async () => {
   assert.ok(raw.includes('第二行'))
   await rm(ws, { recursive: true, force: true })
 })
+
+test('store(v0.10.5): counters 精确对齐（归档/删除后可回落）', async () => {
+  const ws = await mkdtemp(join(tmpdir(), 'dm3t-counters-'))
+  const s1 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  await s1.init()
+  const a = await s1.remember({ kind: 'decision', content: '计数测试 A：归档后计数要回落' })
+  const b = await s1.remember({ kind: 'decision', content: '计数测试 B：互链计数' })
+  await s1.note({ relPath: 'project/counter.md', body: '计数笔记' })
+  await s1.linkEntries(a.id, b.id)
+  await s1.flushVcs('test: 计数测试写入')
+
+  // 重新打开 → init 按磁盘现状精确对齐
+  const s2 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  await s2.init()
+  const meta2 = JSON.parse(await readFile(join(ws, '.memory', 'meta.json'), 'utf8'))
+  assert.equal(meta2.counters.entriesTotal, 2)
+  assert.equal(meta2.counters.linksTotal, 1)
+  assert.equal(meta2.counters.notedTotal, 1)
+
+  // 归档一条 → 再开 → 计数必须回落（v0.8.0 的「只增不减」会停在 2）
+  assert.equal(await s2.archiveEntry(a.id, '计数测试归档'), true)
+  await s2.flushVcs('test: 归档')
+  const s3 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  await s3.init()
+  const meta3 = JSON.parse(await readFile(join(ws, '.memory', 'meta.json'), 'utf8'))
+  assert.equal(meta3.counters.entriesTotal, 1, '归档后 entriesTotal 应回落到 1')
+  assert.equal(meta3.counters.linksTotal, 0, '一端归档后互链对数应归零')
+  await rm(ws, { recursive: true, force: true })
+})

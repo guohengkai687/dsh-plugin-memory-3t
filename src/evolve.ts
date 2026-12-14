@@ -99,11 +99,26 @@ export interface EvolveReport {
   errors: string[]
 }
 
+/**
+ * 演化「本轮不跑」的原因（v0.10.5）；返回 null 表示应跑。
+ *
+ * 存在的意义：12-10 那次到期但没跑，事后只能猜（诊断里没有记录）。
+ * 现在每个会话启动边都会把判定结果落一条 info 诊断，下次空档能直接看出是
+ * 未到期 / 开关关了 / 上一轮租约还没过期。
+ */
+export function evolutionSkipReason(state: EvolveState, config: EvolveConfig, now: Date = new Date()): string | null {
+  if (!config.enabled) return 'config.evolve.enabled=false（周演化关闭）'
+  if (state.running !== null && leaseActive(state, now)) return '上一轮仍在运行（租约未过期）'
+  if (state.lastRunAt === null) return null
+  const age = ageInDays(state.lastRunAt, now)
+  if (age >= config.intervalDays) return null
+  const remainHours = Math.max(0, (config.intervalDays - age) * 24)
+  return `未到期：上次运行 ${state.lastRunAt}（已过 ${age.toFixed(1)} 天，间隔 ${config.intervalDays} 天，还需约 ${remainHours.toFixed(1)} 小时）`
+}
+
 /** 演化判定：距上次运行 ≥ intervalDays（从未运行过视为到期）。 */
 export function evolutionDue(state: EvolveState, config: EvolveConfig, now: Date = new Date()): boolean {
-  if (!config.enabled) return false
-  if (state.lastRunAt === null) return true
-  return ageInDays(state.lastRunAt, now) >= config.intervalDays
+  return evolutionSkipReason(state, config, now) === null
 }
 
 /** 租约是否仍被占用（10 分钟宽限；崩溃后自动可重入）。 */
