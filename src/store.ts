@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 
 import type { Config } from './config.js'
@@ -84,7 +85,7 @@ export interface DigestState {
  *   （旧的 0.1.x 快照里连 l1MaxCharsPerLine/subagentInject/toolsProfile 都没有）。
  *
  * v2 只留三类内容：
- * - **环境无关的库身份**：identity（storageDir + scope，跨机器/跨平台可移植）；
+ * - **环境无关的库身份**：identity（storageDir，跨机器/跨平台可移植；v0.12.0 单库后不再有 scope）；
  * - **库自身状态**：createdAt / digest / counters；
  * - **一条每次打开都刷新的诊断字段** lastOpen（最近一次是谁在哪个平台打开了它），
  *   它不是权威来源——库的位置永远由运行时的 workspace 根 + storageDir 解析。
@@ -96,8 +97,8 @@ export interface MetaFile {
   updatedAt: string
   /** 最近一次打开本库的插件版本（升级后刷新一次：这份库最近被哪个版本碰过）。 */
   pluginVersion: string
-  /** 环境无关的库身份：存储目录 + 粒度。 */
-  identity: { storageDir: string; scope: Config['scope'] }
+  /** 环境无关的库身份：存储目录（v0.12.0 起单库，不再有 scope 维度）。 */
+  identity: { storageDir: string }
   /** 最近一次打开本库的运行环境（诊断用，每次打开刷新；不是权威来源）。 */
   lastOpen: { at: string; root: string; platform: string; node: string }
   digest: DigestState
@@ -213,8 +214,6 @@ function normalizeCounters(value: unknown): Record<string, number> {
 export interface StoreStatusSnapshot {
   ready: boolean
   root: string
-  /** 记忆库粒度（v0.3）：workspace / user。 */
-  scope: 'workspace' | 'user'
   counts: { l1: number; l2: number; l3: number }
   lastDigestAt: string | null
   indexDirty: number
@@ -278,11 +277,25 @@ function entrySummary(body: string): string {
 export class MemoryStore {
   readonly root: string
   /**
-   * 会话工作区根（v0.6.5）：冷启动 seed 读仓库信号（git/README/package.json/目录）要用它。
-   * 注意 scope:user 时它是会话工作区，而 `root` 是全局库根——两者不同，不可混用。
-   * （命名带 session 前缀以区别于下面的私有方法 `workspaceRoot()`——后者是从库根反推工作区。）
+   * 最近一次活跃会话的工作区根（v0.6.5 引入，v0.12.0 起由会话边刷新）。
+   *
+   * 单库架构下 `root` 不再随会话变化，但**冷启动 seed** 仍要读"当前这个仓库"的确定性信号
+   * （git 历史 / package.json / README / 顶层目录），所以仍需要知道会话工作区。
+   * 它只是"最近活跃会话"的近似值，只影响 seed 读哪个仓库，**不影响记忆库位置**。
    */
-  readonly sessionWorkspaceRoot: string
+  private activeWorkspace: string
+
+  /** 最近活跃会话的工作区根（未绑定过会话时 = 用户主目录）。 */
+  get sessionWorkspaceRoot(): string {
+    return this.activeWorkspace
+  }
+
+  /** 由 index.ts 的会话边刷新（seed 读仓库信号用，不影响库根）。 */
+  setSessionWorkspace(workspaceRoot: string | null | undefined): void {
+    const next = (workspaceRoot ?? '').trim()
+    this.activeWorkspace = next === '' ? homedir() : next
+  }
+
   private readonly dirs: ReturnType<typeof layerDirs>
   readonly index: IndexManager
   /** git 版本回溯管理层（v0.2）。 */
@@ -314,52 +327,23 @@ export class MemoryStore {
       .catch(() => undefined)
   }
 
-  // ---------------------------------------------------------------- 写入守卫（v0.6.5）
-
-  private writeGuard: string | null = null
-  private writeGuardWarned = false
+  // v0.12.0：v0.6.5 的"写入守卫"随分区架构移除——库根不再由"会话真实工作区"推导，
+  // 恒为用户主目录基准的固定库，"按进程 cwd 建出跑偏的库"这一失效模式已不存在。
+  // 保留一个空实现的 `assertWritable()`，是为了让 9 处写入入口的调用点保持原样（少改动=少风险）。
+  private assertWritable(): void {}
 
   /**
-   * v0.6.5：库根来源守卫——库根**不是**由会话真实工作区解析出来时（既无 `workspaceDir` 固定、
-   * 又拿不到 `session.header.cwd`），禁止一切写入。
-   *
-   * 动机：v0.6.3 及以前的"库根跑偏"故障根因正是"按进程 cwd 建库"——若在会话里无法解析真实
-   * 工作区，却仍按 `process.cwd()` 建出一个库并写入，记忆就会静默落到错误位置（读也读不到）。
-   * Hindsight 的对应做法是 `HINDSIGHT_MCP_HARNESS` 缺失时**拒绝启动**（"错误答案会污染数据，
-   * 宁可拒绝"）。我们的等价物：**拒绝写入**（读与注入不受影响，仍 fail-open 不打断会话）。
-   *
-   * 解除方式：配置 `workspaceDir` 钉死库位，或改用 `scope: user`（基准为用户主目录，稳定）。
+   * @param config - 插件配置（`storageDir` 决定库目录名/路径）。
+   * @param options.baseDir - 解析 `storageDir` 的基准目录覆盖，默认用户主目录。
+   *   只有**测试与迁移脚本**需要它（把库钉在临时目录上）；生产路径（index.ts / mcp.ts）不传，
+   *   库根恒为 `~/.memory`（或绝对 storageDir）——这正是 v0.12.0 单库架构的定义。
    */
-  setWriteGuard(reason: string | null): void {
-    this.writeGuard = reason
-    if (reason !== null && !this.writeGuardWarned) {
-      this.writeGuardWarned = true
-      void this.diag
-        .record({ level: 'unexpected', origin: 'session', message: `写入守卫生效（拒绝写入）: ${reason}` })
-        .catch(() => undefined)
-    }
-  }
-
-  /** 当前写入守卫原因（null = 允许写入）。 */
-  get writeGuardReason(): string | null {
-    return this.writeGuard
-  }
-
-  /** 写入前守卫：被守卫时抛业务错误（工具层会把它作为可读错误返回，不会污染库）。 */
-  private assertWritable(): void {
-    if (this.writeGuard === null) return
-    throw new Error(
-      `记忆写入被拒绝：${this.writeGuard}。为避免把记忆写进错误的位置，本次写入未执行；` +
-        '请设置 workspaceDir 钉死库位，或改用 scope: user。读取与检索不受影响。',
-    )
-  }
-
   constructor(
-    workspaceRoot: string,
     public readonly config: Config,
+    options?: { baseDir?: string },
   ) {
-    this.root = resolveRoot(workspaceRoot, config.storageDir, config.scope)
-    this.sessionWorkspaceRoot = workspaceRoot
+    this.root = resolveRoot(config.storageDir, options?.baseDir)
+    this.activeWorkspace = homedir()
     this.dirs = layerDirs(this.root)
     this.index = new IndexManager(safeJoin(this.root, 'index.json'), config.index.rebuildAfterWrites)
     this.vcs = new GitVcs(this.root, config.vcs)
@@ -387,8 +371,7 @@ export class MemoryStore {
     } catch {
       /* 审计文件不可写不阻断启动 */
     }
-    // v0.3：scope:user 的库在工作区外，绝不改写工作区 .gitignore；workspace 粒度才自维护
-    if (this.config.scope !== 'user') await this.maintainGitignore()
+    // v0.12.0：单库默认在用户主目录（不在任何工作区里），不再改写工作区 .gitignore
     // v0.4：诊断目录初始化（不可写静默跳过）
     await this.diag.ensureDir()
     await this.vcs.init()
@@ -468,7 +451,7 @@ export class MemoryStore {
       createdAt: typeof previous?.createdAt === 'string' ? previous.createdAt : now,
       updatedAt: now,
       pluginVersion: PLUGIN_VERSION,
-      identity: { storageDir: this.config.storageDir, scope: this.config.scope },
+      identity: { storageDir: this.config.storageDir },
       lastOpen: { at: now, root: this.root, platform: process.platform, node: process.versions.node },
       digest: normalizeDigestState(previous?.digest),
       counters: normalizeCounters(previous?.counters),
@@ -488,7 +471,6 @@ export class MemoryStore {
     return (
       onDisk.pluginVersion !== meta.pluginVersion ||
       onDisk.identity?.storageDir !== meta.identity.storageDir ||
-      onDisk.identity?.scope !== meta.identity.scope ||
       onDisk.lastOpen?.root !== meta.lastOpen.root ||
       onDisk.lastOpen?.platform !== meta.lastOpen.platform ||
       onDisk.lastOpen?.node !== meta.lastOpen.node
@@ -501,32 +483,8 @@ export class MemoryStore {
     await writeFile(safeJoin(this.root, 'meta.json'), JSON.stringify(this.meta, null, 2), { mode: 0o600 })
   }
 
-  /** AC3：`.gitignore` 自维护——存在且未含记忆库基名时追加一行。 */
-  private async maintainGitignore(): Promise<void> {
-    const workspace = this.workspaceRoot()
-    if (workspace === null) return
-    const base = this.config.storageDir.replace(/[\\/]+$/, '')
-    if (base === '' || base.startsWith('..')) return
-    const gitignorePath = join(workspace, '.gitignore')
-    try {
-      const existing = await readFile(gitignorePath, 'utf8')
-      const lines = existing.split(/\r?\n/)
-      if (lines.some((line) => line.trim() === base)) return
-      await appendFile(gitignorePath, `\n${base}\n`, { mode: 0o644 })
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT') return
-      // 无 .gitignore 不创建（避免污染无 git 的项目）
-      return
-    }
-  }
-
-  private workspaceRoot(): string | null {
-    // storageDir 为绝对路径时，无法推断工作区根 → 跳过 .gitignore 维护
-    const storageDir = this.config.storageDir
-    if (storageDir.includes(':') || storageDir.startsWith('/') || storageDir.startsWith('\\')) return null
-    return dirname(this.root)
-  }
+  // v0.12.0：`.gitignore` 自维护（AC3，v0.3）随分区架构移除——库默认在用户主目录，
+  // 不落在任何工作区仓库里；若把 storageDir 指到仓库内，用户自行把它加进 .gitignore。
 
   // ---------------------------------------------------------------- meta / audit
 
@@ -1354,7 +1312,6 @@ export class MemoryStore {
     return {
       ready: true,
       root: this.root,
-      scope: this.config.scope,
       counts: { l1, l2, l3 },
       lastDigestAt: this.digestState.lastRunAt,
       indexDirty: this.index.dirtyCount,

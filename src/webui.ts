@@ -10,13 +10,16 @@
  *
  * 纯只读：不提供任何写端点；检索也不提升 L3 salience（touch:false），
  * 浏览面板不会改动记忆库。headless（无 webServer）时静默跳过、不注册。
+ *
+ * v0.11.2：**去掉 webui.enabled 开关**——会话视图右栏就是这张面板，
+ * "面板可以不存在"不再是有意义的状态，关掉只会让右栏永远 404。
  */
 
-import type { Config } from './config.js'
+import { PANEL_PATH } from './shared.js'
 import type { MemoryStore } from './store.js'
 
 /** 面板路由前缀（与 webServer prefix 路由规则一致，绝对路径、无尾斜杠）。 */
-export const WEB_PANEL_PATH = '/dev-memory'
+export const WEB_PANEL_PATH = PANEL_PATH
 
 export interface WebServerRoute {
   kind: 'exact' | 'prefix'
@@ -64,17 +67,15 @@ export function findWebServer(ctx: unknown): WebServerLike | null {
 }
 
 /**
- * 注册只读面板路由。返回卸载函数；headless（无 webServer）、开关关闭
- * （config.webui.enabled=false，v0.5）或注册失败 → 返回 null（静默跳过）。
+ * 注册只读面板路由。返回卸载函数；headless（无 webServer）或注册失败 → 返回 null（静默跳过）。
+ * v0.11.2 起不再接受 config：面板恒注册（原 `config.webui.enabled` 开关已移除）。
  * store 参数支持实例或惰性 getter（v0.3.1：每次请求取当前工作区的库，会话工作区切换后面板自动跟新库）。
  * v0.5：返回 disposer 供设置页 live 重挂载（关 → 摘路由，开 → 重新注册）。
  */
 export function registerWebPanel(
   ctx: unknown,
   storeOrGetter: MemoryStore | (() => MemoryStore),
-  config: Config,
 ): (() => void) | null {
-  if (config.webui.enabled !== true) return null
   const getStore = (): MemoryStore =>
     typeof storeOrGetter === 'function' ? (storeOrGetter as () => MemoryStore)() : storeOrGetter
   const server = findWebServer(ctx)
@@ -84,7 +85,7 @@ export function registerWebPanel(
       kind: 'prefix',
       path: WEB_PANEL_PATH,
       handler: (req, res) => {
-        void handleWebRequest(req as ReqLike, res as ResLike, getStore(), config).catch(() => {
+        void handleWebRequest(req as ReqLike, res as ResLike, getStore()).catch(() => {
           /* 面板请求异常一律吞掉（只读面板绝不影响主链路） */
         })
       },
@@ -175,10 +176,10 @@ async function loadStatus() {
     const emb = s.embedding.enabled
       ? (s.embedding.ready ? '<span class="badge ok">向量+BM25</span>' : '<span class="badge warn">向量降级 BM25</span>')
       : '<span class="badge off">BM25</span>';
-    const scope = s.scope === 'user' ? '全局库（跨工作区共享）' : '工作区库';
+    const scope = '统一库（全部工作区共享）';
     document.getElementById('status').innerHTML =
       '<div><div class="k">库根</div><div class="v">' + esc(s.root) + '</div></div>' +
-      '<div><div class="k">粒度 / 就绪</div><div class="v">' + esc(scope) + (s.ready ? ' · 就绪' : ' · 未就绪') + '</div></div>' +
+      '<div><div class="k">库 / 就绪</div><div class="v">' + esc(scope) + (s.ready ? ' · 就绪' : ' · 未就绪') + '</div></div>' +
       '<div><div class="k">条目</div><div class="v">L1 ' + s.counts.l1 + ' · L2 ' + s.counts.l2 + ' · L3 ' + s.counts.l3 + '</div></div>' +
       '<div><div class="k">最近 digest</div><div class="v">' + esc(s.lastDigestAt ?? '从未') + '</div></div>' +
       '<div><div class="k">版本回溯</div><div class="v">' + vcsBadge + '</div></div>' +
@@ -291,7 +292,7 @@ function methodOf(req: ReqLike): string {
  * 路由分派：状态 / 检索 / 首页；其余 404。
  * 检索用 touch:false——只读语义，浏览面板不提升 L3 活跃度、不改写文件。
  */
-export async function handleWebRequest(req: ReqLike, res: ResLike, store: MemoryStore, _config: Config): Promise<void> {
+export async function handleWebRequest(req: ReqLike, res: ResLike, store: MemoryStore): Promise<void> {
   const url = req.url ?? '/'
   const pathname = (() => {
     try {

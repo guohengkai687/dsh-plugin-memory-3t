@@ -19,8 +19,9 @@
  *   生成一个重复页面。
  * - 全部路径 fail-open：没有 settings 服务 / 没有 loader（headless、单测）→ 静默跳过。
  *
- * 边界：storageDir / scope / workspaceDir 属启动期库根绑定，是**普通字段**（非 volatile），
+ * 边界：storageDir 属启动期库根绑定，是**普通字段**（非 volatile），
  * 改动会重挂载插件（等价"重启后生效"），applyEffective 不做修改；其余字段 live 应用。
+ * （v0.12.0 单库架构：`scope` / `workspaceDir` 已随分区分区一起移除。）
  */
 
 import { mergeConfig, type Config } from './config.js'
@@ -58,7 +59,7 @@ function asStr(value: unknown): string | undefined {
 
 /**
  * 把解析后的有效配置 live 应用到运行中 target（原地更新各组对象）。
- * 只应用可 live 生效的字段；storageDir / scope / workspaceDir 保持 entry 值。
+ * 只应用可 live 生效的字段；storageDir 保持 entry 值（v0.12.0 单库后不再有 scope/workspaceDir）。
  * @param target - 运行中 config（插件 apply 时 mergeConfig 的对象，各模块持有引用）。
  * @param next - settings 解析出的有效配置（schema 验证过，但防御式再校验）。
  * @returns 发生变更的组（供 index 触发 live 钩子）。
@@ -117,9 +118,11 @@ export function applyEffective(target: Config, next: unknown): ConfigChange {
     change.tools = true
   }
 
-  // 注意：storageDir / scope / workspaceDir 不在此处应用（启动期库根绑定，重启生效）
+  // 注意：storageDir 不在此处应用（启动期库根绑定，重启生效）
 
-  // WebUI 面板开关（v0.5）
+  // WebUI 面板开关（v0.5；⚠️ v0.11.2 起该字段已废弃——面板恒注册，见 config.ts 的 WebUiConfig 注释）。
+  // 这里仍然同步值，只是没有任何代码再读它：保留是为了让旧 profile 里的 `webui.enabled`
+  // 与运行中 config 保持一致（避免"设置显示 false 但实际面板在跑"的困惑），不再影响路由。
   const webui = groups('webui')
   const webuiEnabled = asBool(webui.enabled)
   if (webuiEnabled !== undefined && target.webui.enabled !== webuiEnabled) {
@@ -250,8 +253,6 @@ export const SETTINGS_SURFACE_DEFAULTS = {
   digest: { maxMessages: 24 },
   recall: { minSalience: 0.25 },
   seed: { enabled: true, auto: false, gitCommits: 30, maxEntries: 40 },
-  workspaceDir: '',
-  scope: 'workspace',
   maxBootTokens: 600,
   maxRuntimeTokens: 1200,
   maxSpaceTokens: 800,

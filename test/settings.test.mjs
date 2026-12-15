@@ -80,18 +80,16 @@ test('settings: applyEffective 原地更新 live 字段并返回变更组', () =
   assert.equal(target.maxSpaceTokens, 700)
 })
 
-test('settings: applyEffective 不触碰启动期绑定字段', () => {
+test('settings: applyEffective 不触碰启动期绑定字段（v0.12.0：只剩 storageDir）', () => {
   const target = mergeConfig({})
   const change = applyEffective(target, {
     storageDir: '/elsewhere',
-    scope: 'user',
-    workspaceDir: '/pinned',
     webui: { enabled: false },
   })
   assert.deepEqual(change, { webui: true })
   assert.equal(target.storageDir, DEFAULT_CONFIG.storageDir)
-  assert.equal(target.scope, 'workspace')
-  assert.equal(target.workspaceDir, '')
+  assert.equal('scope' in target, false)
+  assert.equal('workspaceDir' in target, false)
   assert.equal(target.webui.enabled, false)
 })
 

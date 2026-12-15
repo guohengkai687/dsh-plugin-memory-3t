@@ -62,8 +62,13 @@ export interface DiagConfig {
 
 export interface WebUiConfig {
   /**
-   * 只读 WebUI 面板开关（v0.5，默认 true）：false 时不再注册 /dev-memory 路由。
-   * 可在 DSH 设置页「记忆管理」里实时切换（关 = 路由摘除，开 = 重新挂载）。
+   * ⚠️ **保留字段，v0.11.2 起不再生效**。
+   *
+   * v0.5 时它是只读 WebUI 面板的开关（false = 摘除 /dev-memory 路由）；
+   * v0.11.0 面板成为会话视图右栏的固定内容，v0.11.2 正式去掉开关：
+   * 只要宿主有 webServer 就恒注册路由，"面板不存在"不再是有意义的状态
+   * （关掉只会让右栏永远 404）。字段保留仅为兼容旧 profile 里已存在的
+   * `webui: { enabled: false }`（解析不报错，但路由照旧注册）。
    */
   enabled: boolean
 }
@@ -124,8 +129,7 @@ export interface EvolveConfig {
   link: { enabled: boolean; maxLinks: number }
   /** v0.10.0（P2）：按回放指标微调阈值（默认关）。 */
   tune: { enabled: boolean; maxDelta: number }
-  /** v0.10.0（P3）：演化作用域（workspace=当前工作区库 / user=全局库）。 */
-  scope: 'workspace' | 'user'
+  // v0.12.0：`evolve.scope` 随单库架构移除（只有一份库，无需选作用域）
 }
 
 export interface VcsConfig {
@@ -146,9 +150,6 @@ export interface VcsConfig {
    */
   gitDir?: string
 }
-
-/** 记忆库粒度：workspace（每工作区一库，默认）/ user（全局一库，v0.3）。 */
-export type Scope = 'workspace' | 'user'
 
 /**
  * L3 长期事实的注入方式（v0.6.6）。
@@ -180,16 +181,11 @@ export type L3Inject = 'off' | 'salience' | 'query'
 export type ToolsProfile = 'core' | 'full'
 
 export interface Config {
-  /** 记忆库根。相对路径基于基准目录解析：workspace 基准 = 会话工作区根；user 基准 = 用户主目录；绝对路径原样使用。 */
-  storageDir: string
-  /** 记忆库粒度（v0.3）：workspace=每工作区一库；user=跨工作区共享一库（默认 ~/.memory）。 */
-  scope: Scope
   /**
-   * 工作区根覆盖（v0.3.1）：置为非空路径时，workspace 粒度固定以该目录为基准解析 storageDir
-   * （忽略会话工作区，用于显式钉死库位 / 多工作区共存场景）；空串 = 自动——
-   * 按会话真实工作区根（session.header.cwd）解析，缺省回退进程 cwd。
+   * 记忆库根（v0.12.0：**唯一库**，不再按工作区分区）。
+   * 相对路径基于**用户主目录**解析（默认 `.memory` → `~/.memory`），绝对路径原样使用。
    */
-  workspaceDir: string
+  storageDir: string
   maxBootTokens: number
   maxRuntimeTokens: number
   maxSpaceTokens: number
@@ -232,9 +228,8 @@ export interface Config {
 }
 
 export const DEFAULT_CONFIG: Config = {
+  // v0.12.0：单库——默认落在用户主目录下的 .memory（~/.memory），全部工作区共用
   storageDir: '.memory',
-  scope: 'workspace',
-  workspaceDir: '',
   maxBootTokens: 600,
   maxRuntimeTokens: 1200,
   maxSpaceTokens: 800,
@@ -285,7 +280,6 @@ export const DEFAULT_CONFIG: Config = {
     forget: { halfLifeDays: 90, minAccessAgeDays: 90, minSalience: 0.2, maxPrune: 50 },
     link: { enabled: true, maxLinks: 5 },
     tune: { enabled: false, maxDelta: 0.2 },
-    scope: 'workspace',
   },
 }
 
@@ -300,8 +294,8 @@ export const DEFAULT_CONFIG: Config = {
  *
  * 字段分类：
  * - **volatile**（live）：设置表单可编辑，改完立即生效（`applyEffective` 原地更新运行中 config）。
- * - **普通字段**（storageDir / scope / workspaceDir）：启动期绑定库根，改动会触发插件重挂载
- *   （等价"重启后生效"），故意不进设置表单。
+ * - **普通字段**（storageDir）：启动期绑定库根，改动会触发插件重挂载（等价"重启后生效"），
+ *   故意不进设置表单。v0.12.0 起库是**唯一的**：`scope` / `workspaceDir` 随分区架构一起移除。
  *
  * 约束（schemastery 强制）：volatile 必须位于固定对象路径，且**不能嵌在另一个 volatile
  * 字段内部**——因此这里只把整组（如 `vcs`）或顶层标量标为 volatile，组内字段不再单独标记。
@@ -309,10 +303,8 @@ export const DEFAULT_CONFIG: Config = {
  * 组内未暴露的字段（identity / branch / gitDir 等）不会因表单保存而丢失。
  */
 export const Config = z.object({
-  // 启动期绑定（普通字段：变更 → 插件重挂载）
+  // 启动期绑定（普通字段：变更 → 插件重挂载）；v0.12.0 单库：相对路径基于用户主目录
   storageDir: z.string().default('.memory'),
-  scope: z.union(['workspace', 'user']).default('workspace'),
-  workspaceDir: z.string().default(''),
 
   // 注入预算与检索策略（live）
   maxBootTokens: z.number().min(0).default(600).volatile(),
@@ -450,7 +442,6 @@ export const Config = z.object({
           maxDelta: z.number().min(0).max(1).default(0.2),
         })
         .default({ enabled: false, maxDelta: 0.2 }),
-      scope: z.union(['workspace', 'user']).default('workspace'),
     })
     .default({
       enabled: true,
@@ -466,7 +457,6 @@ export const Config = z.object({
       forget: { halfLifeDays: 90, minAccessAgeDays: 90, minSalience: 0.2, maxPrune: 50 },
       link: { enabled: true, maxLinks: 5 },
       tune: { enabled: false, maxDelta: 0.2 },
-      scope: 'workspace',
     }),
 })
 
@@ -533,9 +523,6 @@ export function mergeConfig(partial: unknown): Config {
   }
   return {
     storageDir: typeof p.storageDir === 'string' && p.storageDir.length > 0 ? p.storageDir : DEFAULT_CONFIG.storageDir,
-    scope: p.scope === 'user' ? 'user' : 'workspace',
-    workspaceDir:
-      typeof p.workspaceDir === 'string' && p.workspaceDir.trim() !== '' ? p.workspaceDir.trim() : DEFAULT_CONFIG.workspaceDir,
     maxBootTokens: clampNonNegative(p.maxBootTokens, DEFAULT_CONFIG.maxBootTokens),
     maxRuntimeTokens: clampNonNegative(p.maxRuntimeTokens, DEFAULT_CONFIG.maxRuntimeTokens),
     maxSpaceTokens: clampNonNegative(p.maxSpaceTokens, DEFAULT_CONFIG.maxSpaceTokens),
@@ -637,7 +624,6 @@ export function mergeConfig(partial: unknown): Config {
         enabled: evolveTune.enabled === true,
         maxDelta: Math.min(1, clampNonNegative(evolveTune.maxDelta, DEFAULT_CONFIG.evolve.tune.maxDelta)),
       },
-      scope: evolve.scope === 'user' ? 'user' : 'workspace',
     },
   }
 }

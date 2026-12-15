@@ -17,7 +17,7 @@ import { PLUGIN_VERSION } from '../dist/shared.js'
 import { MemoryStore } from '../dist/store.js'
 
 async function makeStore(workspace, config = DEFAULT_CONFIG) {
-  const store = new MemoryStore(workspace, config)
+  const store = new MemoryStore(config, { baseDir: workspace })
   await store.init()
   return store
 }
@@ -33,7 +33,8 @@ test('meta(v0.7.4): 新库写 schemaVersion 2，且不再写死 root / 配置快
   assert.equal(meta.schemaVersion, 2)
   assert.equal(meta.root, undefined, 'v2 不再写死绝对库根')
   assert.equal(meta.config, undefined, 'v2 不再存配置快照（过期副本）')
-  assert.deepEqual(meta.identity, { storageDir: DEFAULT_CONFIG.storageDir, scope: DEFAULT_CONFIG.scope })
+  // v0.12.0：单库，identity 只剩 storageDir
+  assert.deepEqual(meta.identity, { storageDir: DEFAULT_CONFIG.storageDir })
   assert.equal(meta.pluginVersion, PLUGIN_VERSION)
   assert.equal(meta.lastOpen.root, store.root)
   assert.equal(meta.lastOpen.platform, process.platform)

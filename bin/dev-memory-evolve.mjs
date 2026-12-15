@@ -36,7 +36,8 @@ function usage() {
     'dev-memory-evolve — 周演化（采集 → 提炼 → 合并 → 衰减/归档 → 周报）',
     '',
     '用法: node bin/dev-memory-evolve.mjs [选项]',
-    '  --root <dir>      工作区目录（默认 $DEV_MEMORY_ROOT，再退回当前目录；库位 = <dir>/.memory）',
+    '  --root <dir>      会话工作区目录（默认 $DEV_MEMORY_ROOT，再退回当前目录；只用于 seed 读仓库）',
+    '                    库位自 v0.12.0 起是唯一的：~/.memory（或配置里的绝对 storageDir）',
     '  --dry-run         只出报告，不写库',
     '  --window <days>   采集窗口天数（默认 config.evolve.windowDays）',
     '  --stages <list>   阶段子集，逗号分隔（默认全部）',
@@ -58,10 +59,11 @@ async function main(argv) {
     if (bad.length > 0) throw new Error(`未知阶段: ${bad.join(',')}（可用：${STAGES.join(',')}）`)
   }
   const workspaceRoot = resolve(options.root ?? process.env.DEV_MEMORY_ROOT ?? process.cwd())
-  const store = new MemoryStore(workspaceRoot, mergeConfig({}))
+  const store = new MemoryStore(mergeConfig({}))
+  store.setSessionWorkspace(workspaceRoot)
   await store.init()
   const config = store.config.evolve
-  if (!options.json) process.stderr.write(`dev-memory-evolve: 工作区根 ${workspaceRoot}，库根 ${store.root}\n`)
+  if (!options.json) process.stderr.write(`dev-memory-evolve: 统一库根 ${store.root}（工作区 ${workspaceRoot} 仅用于 seed）\n`)
   const report = await runEvolution(store, config, {
     dryRun: options.dryRun,
     ...(Number.isFinite(options.windowDays) ? { windowDays: options.windowDays } : {}),

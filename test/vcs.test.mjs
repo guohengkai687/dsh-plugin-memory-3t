@@ -97,7 +97,7 @@ const skipNoGit = { skip: !GIT_OK && '本机无 git，跳过集成测试' }
 async function makeStore(extra = {}) {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-vcs-'))
   const config = { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, debounceMs: 50, ...extra } }
-  const store = new MemoryStore(ws, config)
+  const store = new MemoryStore(config, { baseDir: ws })
   await store.init()
   return { ws, store }
 }
@@ -284,7 +284,7 @@ test('vcs: git 缺失时降级（available=false, degraded=true，写入不受�
 test('vcs: 配置关闭时完全跳过 git', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-vcs-off-'))
   try {
-    const store = new MemoryStore(ws, { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+    const store = new MemoryStore({ ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } }, { baseDir: ws })
     await store.init()
     const st = await store.vcs.status()
     assert.equal(st.enabled, false)
@@ -350,10 +350,10 @@ test('vcs.gitDir: 绝对路径分离仓库（元数据在库外）', skipNoGit, 
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-gitdir-abs-'))
   const metaRoot = await mkdtemp(join(tmpdir(), 'dm3t-gitdir-meta-'))
   try {
-    const store = new MemoryStore(ws, {
+    const store = new MemoryStore({
       ...DEFAULT_CONFIG,
       vcs: { ...DEFAULT_CONFIG.vcs, debounceMs: 50, gitDir: join(metaRoot, 'git-store') },
-    })
+    }, { baseDir: ws })
     await store.init()
     const st = await store.vcs.status()
     assert.equal(st.ready, true)
@@ -377,10 +377,10 @@ test('vcs.gitDir: 绝对路径分离仓库（元数据在库外）', skipNoGit, 
 test('vcs.gitDir: 相对库根路径（位于库内）→ 元数据被库内 .gitignore 忽略', skipNoGit, async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-gitdir-rel-'))
   try {
-    const store = new MemoryStore(ws, {
+    const store = new MemoryStore({
       ...DEFAULT_CONFIG,
       vcs: { ...DEFAULT_CONFIG.vcs, debounceMs: 50, gitDir: 'meta/git-store' },
-    })
+    }, { baseDir: ws })
     await store.init()
     const st = await store.vcs.status()
     assert.equal(st.ready, true)
@@ -401,10 +401,10 @@ test('vcs.gitDir: 相对库根路径（位于库内）→ 元数据被库内 .gi
 test('vcs.gitDir: 等于库根被拒绝 → 降级（fail-open）', skipNoGit, async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-gitdir-eq-'))
   try {
-    const store = new MemoryStore(ws, {
+    const store = new MemoryStore({
       ...DEFAULT_CONFIG,
       vcs: { ...DEFAULT_CONFIG.vcs, gitDir: join(ws, '.memory') },
-    })
+    }, { baseDir: ws })
     await store.init()
     const st = await store.vcs.status()
     assert.equal(st.ready, false)

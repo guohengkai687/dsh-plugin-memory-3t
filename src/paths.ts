@@ -8,17 +8,19 @@
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
-import type { Scope } from './config.js'
-
 /**
- * 解析记忆库根目录。
- * @param workspaceRoot - 会话工作区根（由 index.ts 解析，找不到时回退 process.cwd()）。
- * @param storageDir - 配置值：绝对路径原样使用；相对路径基于基准目录解析。
- * @param scope - 记忆库粒度（v0.3）：workspace 基准 = 工作区根；user 基准 = 用户主目录（全局一库）。
+ * 解析**唯一**记忆库根目录（v0.12.0 单库架构）。
+ *
+ * 之前（v0.3–v0.11）库根按 `scope` 分区：`workspace` 用会话工作区根作基准（每工作区一库），
+ * `user` 用用户主目录作基准。v0.12.0 起不再分区——**所有工作区共用一份记忆**，
+ * 基准固定为用户主目录（`~/.memory`），绝对路径原样使用。
+ *
+ * @param storageDir - 配置值：绝对路径原样使用；相对路径基于 `baseDir` 解析（默认 `.memory`）。
+ * @param baseDir - 解析基准目录，默认**用户主目录**。测试/迁移脚本可显式传一个临时目录把库钉住
+ *   （生产路径不传，恒为主目录）。
  */
-export function resolveRoot(workspaceRoot: string, storageDir: string, scope: Scope = 'workspace'): string {
-  const base = scope === 'user' ? homedir() : workspaceRoot
-  return isAbsolute(storageDir) ? storageDir : resolve(base, storageDir)
+export function resolveRoot(storageDir: string, baseDir: string = homedir()): string {
+  return isAbsolute(storageDir) ? storageDir : resolve(baseDir, storageDir)
 }
 
 /**

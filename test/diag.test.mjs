@@ -195,7 +195,7 @@ test('diag: 字段截断（message/args/stack 有上限）', async () => {
 test('diag 集成: store.init 建 diag 目录；工具异常自动入记 + usage 计数 + status 携带诊断', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-diag-i1-'))
   try {
-    const store = new MemoryStore(ws, { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+    const store = new MemoryStore({ ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } }, { baseDir: ws })
     await store.init()
     await stat(join(store.root, 'diag', 'events.jsonl'))
     // v0.7.0：本用例校验诊断能力本身，显式用 full 暴露面（core 面走 devmemory_admin op=diag）

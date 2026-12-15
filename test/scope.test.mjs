@@ -1,23 +1,29 @@
 /**
- * v0.3 scope:user 全局库测试。
+ * 单库架构的库根解析测试（v0.12.0 重写；原 v0.3 的 scope:workspace / scope:user 用例）。
+ *
+ * 断言四件事：
+ * 1. 生产路径（不传 baseDir）**恒以用户主目录为基准**——不是进程 cwd，也不是会话工作区；
+ * 2. 相对 storageDir 落在 baseDir 下（测试/迁移用它把库钉在临时目录）；
+ * 3. 绝对 storageDir 原样使用；
+ * 4. `scope` / `workspaceDir` 这些分区字段已被移除：传进来也只是被忽略，库根不再随工作区变化。
  *
  * 独立文件：会临时改写 USERPROFILE/HOME（Windows 上 os.homedir 优先 USERPROFILE），
  * 与其他文件错峰（--test-concurrency=1 顺序执行），finally 恢复环境与临时目录。
- * 先断言库根解析正确，再 init（避免在真实主目录产生副作用）。
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { DEFAULT_CONFIG } from '../dist/config.js'
+import { DEFAULT_CONFIG, mergeConfig } from '../dist/config.js'
+import { resolveRoot } from '../dist/paths.js'
 import { MemoryStore } from '../dist/store.js'
 
-test('scope: user 全局库建在用户主目录且不碰工作区 .gitignore', async () => {
-  const ws = await mkdtemp(join(tmpdir(), 'dm3t-scope-ws-'))
-  const fakeHome = await mkdtemp(join(tmpdir(), 'dm3t-scope-home-'))
+test('单库: 生产路径以用户主目录为基准，与进程 cwd / 工作区无关', async () => {
+  const ws = await mkdtemp(join(tmpdir(), 'dm3t-uni-ws-'))
+  const fakeHome = await mkdtemp(join(tmpdir(), 'dm3t-uni-home-'))
   const backup = {
     USERPROFILE: process.env.USERPROFILE,
     HOME: process.env.HOME,
@@ -32,20 +38,26 @@ test('scope: user 全局库建在用户主目录且不碰工作区 .gitignore', 
     process.env.HOMEDRIVE = undefined
     process.env.HOMEPATH = undefined
 
-    const store = new MemoryStore(ws, {
-      ...DEFAULT_CONFIG,
-      scope: 'user',
-      storageDir: '.memory',
-      vcs: { ...DEFAULT_CONFIG.vcs, enabled: false },
-    })
-    assert.equal(store.root, join(fakeHome, '.memory'), 'user scope 相对路径应基于用户主目录解析')
+    // 生产构造：不带 baseDir
+    const store = new MemoryStore({ ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+    assert.equal(store.root, join(fakeHome, '.memory'), '库根应落在用户主目录，而不是进程 cwd')
+    assert.notEqual(store.root, join(ws, '.memory'), '不得再按工作区建库')
     await store.init()
+    await access(join(store.root, 'spaces'))
 
-    // 库真的建在 fakeHome（而不是工作区）
-    const { access } = await import('node:fs/promises')
-    await access(join(fakeHome, '.memory', 'spaces'))
-    // 工作区 .gitignore 未被创建 / 未被改（user scope 绝不污染工作区）
+    // 工作区 .gitignore 不再被维护（v0.3 的 AC3 行为已移除）
     await assert.rejects(access(join(ws, '.gitignore')), /ENOENT/)
+
+    // 换一个"工作区"（改 cwd）不会换库
+    const other = await mkdtemp(join(tmpdir(), 'dm3t-uni-ws2-'))
+    try {
+      process.chdir(other)
+      const again = new MemoryStore({ ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+      assert.equal(again.root, store.root, '不同工作区必须指向同一个库')
+    } finally {
+      process.chdir(ws)
+      await rm(other, { recursive: true, force: true })
+    }
   } finally {
     for (const [key, value] of Object.entries(backup)) {
       if (value === undefined) delete process.env[key]
@@ -58,26 +70,74 @@ test('scope: user 全局库建在用户主目录且不碰工作区 .gitignore', 
   }
 })
 
-test('scope: workspace 默认库在工作区且自维护 .gitignore', async () => {
-  const ws = await mkdtemp(join(tmpdir(), 'dm3t-scope-ws2-'))
-  const cwd = process.cwd()
+test('单库: 相对 storageDir 落在 baseDir 下，绝对路径原样', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dm3t-uni-base-'))
+  const absolute = await mkdtemp(join(tmpdir(), 'dm3t-uni-abs-'))
   try {
-    process.chdir(ws)
-    // 模拟已有 git 项目：.gitignore 存在时维护行为是"追加"（不创建是设计，避免污染非 git 目录）
-    const { writeFile } = await import('node:fs/promises')
-    await writeFile(join(ws, '.gitignore'), 'node_modules/\n')
-    const store = new MemoryStore(ws, { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+    const store = new MemoryStore(
+      { ...DEFAULT_CONFIG, storageDir: '.memory', vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } },
+      { baseDir: base },
+    )
+    assert.equal(store.root, join(base, '.memory'))
     await store.init()
-    assert.equal(store.root, join(ws, '.memory'))
-    const { access, readFile } = await import('node:fs/promises')
     await access(join(store.root, 'spaces'))
-    // workspace 粒度：工作区 .gitignore 应追加 .memory（v0.1 行为保留）
-    const ignore = await readFile(join(ws, '.gitignore'), 'utf8')
-    assert.ok(ignore.includes('.memory'))
-    assert.equal(store.config.scope, 'workspace')
+
+    const named = new MemoryStore(
+      { ...DEFAULT_CONFIG, storageDir: 'mem-alt', vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } },
+      { baseDir: base },
+    )
+    assert.equal(named.root, join(base, 'mem-alt'))
+
+    const pinned = new MemoryStore(
+      { ...DEFAULT_CONFIG, storageDir: absolute, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } },
+      { baseDir: base },
+    )
+    assert.equal(pinned.root, absolute, '绝对 storageDir 必须原样使用')
+
+    // 解析函数本身：不传 baseDir = 用户主目录基准
+    assert.equal(resolveRoot('.memory'), join(homedir(), '.memory'))
+    assert.equal(resolveRoot(absolute), absolute)
   } finally {
-    process.chdir(cwd)
-    await new Promise((r) => setTimeout(r, 80))
-    await rm(ws, { recursive: true, force: true })
+    await rm(base, { recursive: true, force: true })
+    await rm(absolute, { recursive: true, force: true })
+  }
+})
+
+test('单库: scope / workspaceDir 已移除——传进来被忽略，库根不受影响', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dm3t-uni-legacy-'))
+  try {
+    // 旧 profile 里可能还留着这两个字段；mergeConfig 不应报错，且 config 上不再有它们
+    const config = mergeConfig({ storageDir: '.memory', scope: 'user', workspaceDir: base })
+    assert.equal('scope' in config, false, 'config 上不应再有 scope')
+    assert.equal('workspaceDir' in config, false, 'config 上不应再有 workspaceDir')
+
+    const store = new MemoryStore({ ...config, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } }, { baseDir: base })
+    assert.equal(store.root, join(base, '.memory'), '旧字段不得改变库根')
+
+    // 库真的落在 base 下，不留任何"工作区库"痕迹
+    await store.init()
+    const meta = JSON.parse(await readFile(join(store.root, 'meta.json'), 'utf8'))
+    assert.deepEqual(meta.identity, { storageDir: '.memory' }, 'meta.identity 不再带 scope')
+    assert.equal(meta.lastOpen.root, store.root)
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('单库: 同一库被多次打开仍是同一份（不按工作区派生身份）', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dm3t-uni-identity-'))
+  try {
+    const config = { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } }
+    const first = new MemoryStore(config, { baseDir: base })
+    await first.init()
+    await writeFile(join(first.root, 'placeholder.txt'), 'x')
+    const second = new MemoryStore(config, { baseDir: base })
+    await second.init()
+    assert.equal(second.root, first.root)
+    const meta1 = JSON.parse(await readFile(join(first.root, 'meta.json'), 'utf8'))
+    const meta2 = JSON.parse(await readFile(join(second.root, 'meta.json'), 'utf8'))
+    assert.equal(meta2.createdAt, meta1.createdAt, '同一库重复打开必须复用库身份（createdAt 不变）')
+  } finally {
+    await rm(base, { recursive: true, force: true })
   }
 })

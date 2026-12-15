@@ -8,8 +8,9 @@
     - id: dsh-plugin-memory-3t
       name: dsh-plugin-memory-3t
       config:
+        # v0.12.0：单库架构——storageDir 相对用户主目录解析（= ~/.memory），全部工作区共用一份记忆。
+        # 原 scope / workspaceDir（按工作区分区）已移除。
         storageDir: .memory
-        scope: workspace
         maxBootTokens: 600
         maxRuntimeTokens: 1200
         maxSpaceTokens: 800

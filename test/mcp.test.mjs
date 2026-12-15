@@ -21,8 +21,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+
+/** 路径比较归一化（Windows 反斜杠 / 大小写）。 */
+const normalize = (p) => p.replaceAll('\\', '/').toLowerCase()
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -231,7 +234,7 @@ function textOf(response) {
 
 test('mcp: initialize 返回 serverInfo 与 tools capability', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     const response = await client.request('initialize', {
       protocolVersion: '2025-06-18',
@@ -258,7 +261,7 @@ test('mcp: initialize 返回 serverInfo 与 tools capability', async () => {
 
 test('mcp: tools/list 暴露全部 devmemory_* 工具且 inputSchema 为 object', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     const { result } = await client.request('tools/list')
     assert.ok(Array.isArray(result.tools), 'tools 必须是数组')
@@ -279,14 +282,15 @@ test('mcp: tools/list 暴露全部 devmemory_* 工具且 inputSchema 为 object'
 
 test('mcp: tools/call 只读工具返回非空文本', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     const response = await client.request('tools/call', { name: 'devmemory_status', arguments: {} })
     assert.equal(response.result.isError, false)
     const status = JSON.parse(textOf(response))
     assert.equal(status.ready, true)
-    assert.equal(status.scope, 'workspace')
-    assert.ok(status.root.endsWith('.memory'), `库根应为 <root>/.memory，实际 ${status.root}`)
+    // v0.12.0：单库——status 不再带 scope，库根取决于 storageDir（相对=用户主目录基准）
+    assert.equal(status.scope, undefined)
+    assert.ok(status.root.endsWith('.memory'), `库根应为 <baseDir>/.memory，实际 ${status.root}`)
   } finally {
     await client.close()
     await cleanup(root)
@@ -296,7 +300,7 @@ test('mcp: tools/call 只读工具返回非空文本', async () => {
 test('mcp: remember → recall 往返（MCP 面真的驱动记忆库）', async () => {
   const root = await makeRoot()
   // 这条用例刻意用默认配置（git 版本回溯开着）：EOF 收尾会 flush，顺带覆盖收尾路径。
-  const client = new McpClient(['--root', root])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory')])
   try {
     const marker = `mcproundtrip${Date.now().toString(36)}`
     const write = await client.request('tools/call', {
@@ -324,7 +328,7 @@ test('mcp: remember → recall 往返（MCP 面真的驱动记忆库）', async 
 
 test('mcp: 未知方法 -32601；损坏行不杀进程（有 id → -32700，无 id → 静默忽略）', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     const unknown = await client.request('bogus/method', {})
     assert.equal(unknown.result, undefined)
@@ -350,7 +354,7 @@ test('mcp: 未知方法 -32601；损坏行不杀进程（有 id → -32700，无
 
 test('mcp: notifications/initialized 不产生任何响应', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     await client.request('initialize', { protocolVersion: '2025-06-18' })
     client.notify('notifications/initialized')
@@ -364,15 +368,36 @@ test('mcp: notifications/initialized 不产生任何响应', async () => {
   }
 })
 
-test('mcp: --storage-dir 与 DEV_MEMORY_ROOT 生效', async () => {
+test('mcp(v0.12.0): --storage-dir 生效，--root 不再决定库根（只给 seed 用）', async () => {
   const root = await makeRoot()
-  // 不给 --root，仅用环境变量指定工作区根；库目录名走 --storage-dir。
-  const client = new McpClient(['--storage-dir=mem-alt', '--no-vcs'], { DEV_MEMORY_ROOT: root })
+  // 相对 storageDir 现在基于用户主目录解析（单库），所以这里用绝对路径把库钉在临时目录，
+  // 才能真正断言"storageDir 覆盖生效"；--root 只影响 seed 读哪个仓库。
+  const absolute = join(root, 'mem-alt')
+  const client = new McpClient(['--storage-dir=' + absolute, '--root', root, '--no-vcs'])
   try {
     const response = await client.request('tools/call', { name: 'devmemory_status', arguments: {} })
     const status = JSON.parse(textOf(response))
-    assert.ok(status.root.endsWith('mem-alt'), `库根应用 --storage-dir 覆盖，实际 ${status.root}`)
-    assert.ok(status.root.startsWith(root), `库根应基于 DEV_MEMORY_ROOT 解析，实际 ${status.root}`)
+    assert.equal(normalize(status.root), normalize(absolute), `库根应用 --storage-dir（绝对路径），实际 ${status.root}`)
+  } finally {
+    await client.close()
+    await cleanup(root)
+  }
+})
+
+test('mcp(v0.12.0): 相对 --storage-dir 基于用户主目录（同一份统一库），--root 不影响库位', async () => {
+  const root = await makeRoot()
+  // 注意：这里**故意不写** --storage-dir，走默认相对路径 `.memory` → 解析到用户主目录，
+  // 即真实的统一库（~/.memory）。断言只读（status），不写入任何内容。
+  const client = new McpClient(['--root', root, '--no-vcs'], { DEV_MEMORY_ROOT: root })
+  try {
+    const response = await client.request('tools/call', { name: 'devmemory_status', arguments: {} })
+    const status = JSON.parse(textOf(response))
+    assert.ok(status.root.endsWith('.memory'), `默认相对 storageDir 应落到 .memory，实际 ${status.root}`)
+    assert.ok(!normalize(status.root).startsWith(normalize(root)), `库根不应再基于工作区根派生，实际 ${status.root}`)
+    assert.ok(
+      normalize(status.root).startsWith(normalize(homedir())),
+      `相对 storageDir 应基于用户主目录，实际 ${status.root}`,
+    )
   } finally {
     await client.close()
     await cleanup(root)
@@ -381,7 +406,7 @@ test('mcp: --storage-dir 与 DEV_MEMORY_ROOT 生效', async () => {
 
 test('mcp: 工具业务失败 → result + isError；未知工具名 → -32602', async () => {
   const root = await makeRoot()
-  const client = new McpClient(['--root', root, '--no-vcs'])
+  const client = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs'])
   try {
     // 工具内部抛错（空 query）→ JSON-RPC result + isError:true（错误是给模型看的数据）
     const failed = await client.request('tools/call', { name: 'devmemory_recall', arguments: { query: '   ' } })
@@ -400,7 +425,7 @@ test('mcp: 工具业务失败 → result + isError；未知工具名 → -32602'
 
 test('mcp(v0.7.0): --tools core 暴露 6 个工具（5 高频 + admin）', async () => {
   const root = await makeRoot()
-  const core = new McpClient(['--root', root, '--no-vcs', '--tools', 'core'])
+  const core = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs', '--tools', 'core'])
   try {
     const { result } = await core.request('tools/list')
     const names = result.tools.map((tool) => tool.name).sort()
@@ -417,7 +442,7 @@ test('mcp(v0.7.0): --tools core 暴露 6 个工具（5 高频 + admin）', async
 
 test('mcp(v0.7.0): --tools=core 等价写法与非法值退出码', async () => {
   const root = await makeRoot()
-  const inline = new McpClient(['--root', root, '--no-vcs', '--tools=core'])
+  const inline = new McpClient(['--root', root, '--storage-dir', join(root, '.memory'), '--no-vcs', '--tools=core'])
   try {
     const { result } = await inline.request('tools/list')
     assert.equal(result.tools.length, 6, '--tools=core 内联写法应同样生效')

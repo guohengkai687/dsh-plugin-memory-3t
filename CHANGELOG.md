@@ -1,7 +1,133 @@
 # Changelog
 
 本文件记录 dsh-plugin-memory-3t 的版本变更。版本号与 `package.json` / `src/shared.ts`
-的 `PLUGIN_VERSION` 一致（`test/version.test.mjs` 断言），发版打 `v<version>` tag。
+ 的 `PLUGIN_VERSION` 一致（`test/version.test.mjs` 断言），发版打 `v<version>` tag。
+
+## v0.12.0 — 2026-12-14
+
+**主题：单库架构**（需求："把所有工作区的记忆整合到一起，不再分区管理，统一管理"）。
+
+### 0) 旧形态的代价
+v0.3–v0.11 按工作区分区：`scope: workspace` 时每个工作区一份 `<工作区>/.memory`。实际用下来三个工作区攒出三份库
+（Harness L1 26 天/L2 19/L3 68、FlexOne014_master L1 28/L2 12/L3 32、FlexOne014_master_Singapore L1 22/L2 8/L3 45），
+**同一份经验散在三处**：在 A 项目学到的东西，B 项目的会话召回不到；`.gitignore` 自维护、库根来源守卫、按库根缓存实例、
+`workspaceDir` 固定库位这一整套机制都在伺候"多库"这件事。
+
+### 1) 架构：库根恒等于 `storageDir`（默认 `~/.memory`）
+- `paths.resolveRoot(storageDir, baseDir = homedir())`：删掉 `scope` / workspaceRoot 参数；
+- `MemoryStore(config, { baseDir? })`：不再接受"工作区根"，`baseDir` 只给测试/迁移把库钉在临时目录；
+- `index.ts`：`ensureStore()` 变成进程内**单例**，`storeCache` / `active.root` 比较 / v0.6.5 **写入守卫**
+  （`setWriteGuard`/`assertWritable`/`writeGuardReason`）全部删除——"按进程 cwd 建出跑偏的库"这一失效模式不存在了；
+- `store.ts`：`sessionWorkspaceRoot` 改为 `setSessionWorkspace()` 刷新的"最近活跃会话"（**只给 seed 读仓库**）；
+  删除 v0.3 的 `.gitignore` 自维护；`StoreStatusSnapshot.scope` 删除；`meta.identity` 只剩 `storageDir`；
+- `config.ts`：删除 `scope` / `workspaceDir` / `evolve.scope`（旧 profile 里残留也不报错，被忽略）；
+- `mcp.ts`：删除 `--scope`，`--root` 改为"会话工作区（只给 seed 用）"；`bin/dev-memory-evolve.mjs` 同步；
+- 客户端右栏去掉「粒度」行（不再有工作区库/全局库之分），`restartNote` 改写。
+
+### 2) 迁移工具：`dev-memory-unify`（src/unify.ts + bin/dev-memory-unify.mjs）
+幂等、可预演的合并器：L1 按日期文件合并行并逐行去重；L2 同路径内容不同 → 改名 `<name>--<库名>.md`；
+L3 同 id 内容不同 → 改名并改写 frontmatter `id`；`index.json`/`vectors/` 不合并（派生物）；
+第一个 `--source` 视为主库，把它的 `digest`/`evolve` 状态搬进目标 meta（避免合并后立刻重跑周演化）。
+`--apply` 才写盘，`--archive` 把旧库改名为 `<旧库>.bak-<时间戳>`。
+
+**本次实机迁移结果**（`C:\Users\Hengkai.Guo\.memory`）：
+
+```
+← D:\DeepSeek\Harness\.memory               L1 26 天 / +253 行 / 去重 20 · L2 +19 · L3 +68
+← D:\GitLabCode\FlexOne014_master\.memory    L1 28 天 / +464 行 / 去重  3 · L2 +11（改名 1）· L3 +32
+← ...FlexOne014_master_Singapore\.memory     L1 22 天 / +451 行 / 去重 22 · L2 +6（改名 2）· L3 +45
+合并后：L1 60 份流水 / L2 39 篇 / L3 145 条（含 archive 7 条）· 索引 237 doc 重建 · git 已初始化
+```
+
+三个旧库已归档为 `.memory.bak-2026-12-14T09-53-51-962Z`。
+
+### 3) 测试（238 → 240）
+- `test/scope.test.mjs` 按新语义重写（主目录基准 / baseDir 覆盖 / 绝对路径 / 旧字段被忽略 / 同一库重复打开身份不变）；
+- `test/lifecycle.test.mjs` 改写 3 个"按工作区切库"用例为"切工作区不换库"；子智能体用例清理带重试；
+- `guard.test.mjs` 的写入守卫用例删除（机制已移除），三态可用性用例保留；
+- `config` / `paths` / `render` / `settings` / `meta` / `webui` / `tools` / `mcp` / `store` / `seed` / `digest` 的断言同步到单库语义；
+- 新增 **`test/unify.test.mjs`**（预演不写盘 / 三类合并规则 / 改名改写 id / 幂等 / 空库）。
+- 全量 **240 tests / 240 pass / 0 fail / 0 skip**。
+
+### 4) 需要注意
+- **必须重启 DSH**（或重载插件）才会切到新库：运行中的旧模块仍按"会话工作区"解析库根；
+- 单库后多个窗口/会话同时写同一份库时，L1 追加与 git 提交可能交错（原"单写多读"限制不变）；
+- 库不再落在工作区里，`.gitignore` 也不再被自动维护。
+
+## v0.11.2 — 2026-12-14
+
+**主题：面板恒存在 + 右栏分层占比**（反馈："启用面板参数删除，右栏面板必存在；右栏增加图标显示 L1/L2/L3 数量和占比"）。
+
+### 1) 删除「启用面板」（`webui.enabled`）
+- 左栏常用区 7 → **6 项**，预设「推荐」里的 `webui.enabled` 一并删除；
+- **路由恒注册**：`registerWebPanel(ctx, storeGetter)` 不再接受 config、不再有 `config.webui.enabled !== true → null` 的短路；`index.ts` 的 `ensurePanel()` 去掉"关 → 摘路由"分支，只保留幂等挂载（headless 无 webServer 仍是静默跳过）；
+- `config.webui.enabled` 字段**保留但不再生效**（只为兼容旧 profile 里已存在的 `webui: { enabled: false }`，解析不报错、路由照旧注册），`src/config.ts` 的注释写明这一点；
+- 右栏 404 文案改写：原来指引用户去左栏找开关，现在说明"宿主没有 webServer（headless 启动属正常）或插件版本过旧"。
+
+### 2) 右栏新增「记忆分层」卡
+- **比例条**：一条 8px 圆角横条，按 L1/L2/L3 条数用 `flexGrow` 分段，段色取主题 token（L1 = `state-idle`、L2 = `brand`、L3 = `state-success`）；
+- **图例**：三层各一行——内联 SVG 图标（L1 多行日志 / L2 文档折角 / L3 书签，`currentColor` 跟随层色）+ 层名 + 条目数 + 占比；
+- 占比 `0 条 / 空库` 显示「库为空」，占比取整到 0 但确实有条目时显示「<1%」（避免读成"没有"）；
+- 原「库状态」卡里的「条目」单元格删除（数量归分层卡，避免重复）。
+
+### 3) 占比计算放进 shared（可单测）
+`src/shared.ts` 新增 `layerBreakdown(counts)` → `{ total, shares: [{ layer, count, percent }] }`：负数/NaN 按 0、各层独立四舍五入。放在 shared 是因为它是纯计算，`dist/shared.js` 与浏览器 bundle 内联的是**同一份实现**，所以能直接单测（组件里只剩格式化）。
+
+**测试**：`test/webui.test.mjs` 的用例从「开关关 → null」改为「无 webServer → null；有 webServer 恒注册（不再接受 config）」，并清掉 `handleWebRequest` 调用里多余的 `DEFAULT_CONFIG` 参数；`test/client-view.test.mjs` 新增/调整：常用区 6 项且断言「启用面板」**不存在**、右栏含「记忆分层」、新增 `layerBreakdown` 用例（空库全 0 / 26·19·61 → 25%·18%·58% / 单层 100% / 负数与 NaN 归零）。全量 **237 tests / 237 pass / 0 fail / 0 skip**；client bundle 63.7 kB。
+
+## v0.11.1 — 2026-12-14
+
+**主题：左栏参数面精简**（反馈："参数有些多，我不知道怎么设置合适"）。
+
+### 0) 问题
+v0.11.0 把设置页整张表搬进会话视图后，左栏一屏 24 个参数：其中 17 个是数值调参（防抖毫秒、提交阈值、注入预算、salience 门槛……），对"想开个面板 / 想关 git 回溯"的人来说既是噪声也是决策负担，还没有任何"该设成什么"的提示。
+
+### 1) 默认只露 7 项常用开关（`SECTION_FIELDS`）
+启用面板 / 启用诊断记录 / 启用 git 回溯 / 自动提交 / 工具暴露面 / L3 长期事实注入 / 启用向量检索。选择标准是**"要不要开"用户能判断，调数值不能**，所以数值项全部下放。
+
+### 2) 逐项给推荐结论（`recommend` 徽标）
+「推荐：开启」（面板/诊断/git/自动提交）、「推荐：精简」（工具暴露面 core）、「推荐：不注入」（L3）、「推荐：关闭」（向量检索，需自备 Ollama）。用户不用理解 salience / 预算 / 防抖也能设对。
+
+### 3) 其余 17 项进「高级设置」（`ADVANCED_FIELDS`，默认折叠）
+折叠按钮显示条数（`高级设置（17）`）；展开仍是同一个表单、同一份草稿、同一个保存按钮——**没有第二个 Save、也不会出现"参数两处可见"**（v0.5.3 的老问题）。分组标题在折叠区重新出现，因此 key 加 `common:` / `advanced:` 前缀防止 React key 冲突。
+
+### 4) 三档快速预设（`SECTION_PRESETS`）
+- **推荐（日常）**：项目默认值（面板+诊断+git 开、向量关、工具精简、L3 不注入、预算 600/1200/800/2000）；
+- **省 token**：预算收紧到 400/800/400/1200、digest 更晚、salience 门槛 0.25→0.3；
+- **功能全开**：12 个独立工具 + L3 按 salience + 空库自动 seed，预算放宽到 800/1600/1000/3000。
+
+预设只把值填进**草稿**（组值与当前生效值合并，未列出的键保持原值），仍需点「保存」才写 profile——不违背 staged 编辑模型。按钮 `title` 用一句中文写清"这个预设改了什么"。
+
+### 5) 顺带
+- 左栏副标题改为直接给路径："默认只显示 7 个常用开关……不确定就点预设「推荐」，再点保存。"
+- `settingsTitle` / 表单控件边框、次级文字改用 `cordis_inspect Theme` 确认存在的 token（旧代码用的 `--dsw-alias-bg-layer-3` / `--dsw-alias-label-tertiary` 不在主题 token 表里）。
+
+**测试**：`test/client-view.test.mjs` 新增一条用例——断言常用 7 项与三种推荐徽标都在、三个预设在、折叠按钮显示「高级设置（17）」、且高级项文案（事件保留上限/防抖窗口/L1 单行摘要/子代理注入）**默认不渲染**。全量 **236 tests / 236 pass / 0 fail / 0 skip**；client bundle 63.67 kB。
+
+## v0.11.0 — 2026-12-14
+
+**主题：设置页迁入会话视图**——「记忆管理」从设置菜单里的一页，变成会话里的一页。
+
+### 0) 动机
+参数和库状态本来就是同一件事的两个面：库根随**会话工作区**变化，改 `webui.enabled` / `vcs.*` / 预算之后，用户想马上看到"库现在什么样"。旧形态是设置页只看参数、要看库得点「打开记忆面板」跳到 `/dev-memory/` 新标签页——同屏不了，还多一次跳转。
+
+### 1) 新增 `conversation.view`「记忆」（entry id `dev-memory`，order 45）
+会话头部 View 标签栏多出一页「记忆」，左右分栏：
+- **左栏 = 参数**：原设置页的完整表单原样迁入（`DevMemoryForm` + `SECTION_FIELDS`），仍是参数唯一编辑面；宽屏固定 380px 独立滚动，≤900px 上下堆叠。
+- **右栏 = 记忆面板**（只读）：库状态（库根/粒度/条目/最近 digest/git 回溯/检索模式 + 空库·不可用徽标 + 索引陈旧提示）、诊断（分级计数 + 最近 5 条）、跨层检索（L1/L2/L3 勾选）。消费宿主只读端点 `/dev-memory/api/{status,diag,search}`，同源 fetch，零新增后端；404 时提示"面板路由未注册"并指向左栏开关。
+
+### 2) 移除 `settings.section`「记忆管理」设置页
+参数不再有两个入口。`src/client/section.tsx` 删除；`index.tsx` 改为注册 `conversation.view`；`locales.ts` 重写（去掉 nav/openPanel/openPanelHint，新增视图/面板/检索/诊断文案约 50 个键）。
+
+### 3) 实现细节
+- 视图**无条件注册**，去掉 `whileServed` 门控：会话视图是常驻入口，设置服务缺席时左栏自己显示 unavailable，比整块消失更好。
+- 视图不依赖槽位 props（`ConvViewOwnerProps` / standardProps）——只用闭包里的 `t` 与 config form，窄屏断点用 `window.matchMedia` 自订阅，避免跨版本 props 契约差异。
+- 根节点 `isolation: isolate` 但不设 sticky/z-index，避免与宿主 View 标签栏（视图上缘 1px、z-index 1）打架。
+- **局部错误边界**：左栏表单与右栏面板各包一层 `RenderBoundary`——宿主对槽位条目的策略是"组件抛错就整格空白"，而右栏一半数据来自不受我们控制的端点返回，所以一侧塌了另一侧照常可用，错误消息直接显示在那一栏里（同时 `console.error` 一条便于排查）。
+- `/dev-memory` 前缀抽到 `src/shared.ts` 的 `PANEL_PATH`，服务端 `WEB_PANEL_PATH` 与客户端视图共用一份常量，防"改一边忘一边"。
+- 全部配色只用 `cordis_inspect Theme` 列出的 `--dsw-alias-*` token（徽标用 `currentColor` 描边 + 状态色，明/暗主题都成立）。
+
+**测试**：`npm run build` + `build:client`（client 55.34 kB）+ `tsc -p tsconfig.client.json --noEmit` 均通过。新增 **`test/client-view.test.mjs`**（本项目第一个客户端测试）：不需要浏览器/react-dom——模拟 `window.__ModuleLoader__` 加载**构建产物**，假 ctx 跑 `apply()` 断言只注册 `conversation.view`（id/order/label 与 locale 字典），再用最小 hook dispatcher 直接调用组件并摊平元素树，断言"根节点 row 分栏 + 左栏参数表单 + 右栏记忆面板（含检索占位符）"。`npm test` 改为先 `build:client` 再跑测试，保证用例自洽。全量 **235 tests / 235 pass / 0 fail / 0 skip**。产物 `client/client.js` 只外部化 `react` / `react/jsx-runtime`，`settings.section` 出现次数 0、`conversation.view` 3 次。运行中页面 `Slots.listSubTree('conversation.view')` 显示新 occupant：`registrant=dsh-plugin-memory-3t, id=dev-memory, order=45, active=true`。
 
 ## v0.10.5 — 2026-12-14
 

@@ -241,7 +241,6 @@ export function createTools(
       return {
         ready: status.ready,
         root: status.root,
-        scope: status.scope,
         counts: status.counts,
         lastDigestAt: status.lastDigestAt,
         digestPending: digest.pending,

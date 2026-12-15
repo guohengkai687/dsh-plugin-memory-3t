@@ -23,7 +23,7 @@ function approxTokens(text) {
 test('tools(v0.7.0): core 面 = 5 高频 + 1 个 admin', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store), { profile: 'core' })
     assert.equal(tools.length, 6)
@@ -43,7 +43,7 @@ test('tools(v0.7.0): core 面 = 5 高频 + 1 个 admin', async () => {
 test('tools(v0.9.0): full 面 = 13 个独立工具（v0.6 兼容 + evolve）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools-full-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store), { profile: 'full' })
     assert.equal(tools.length, 13)
@@ -56,7 +56,7 @@ test('tools(v0.9.0): full 面 = 13 个独立工具（v0.6 兼容 + evolve）', a
 test('tools(v0.7.0): core 面 schema 显著小于 full 面（瘦身回归）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools-size-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const engine = new DigestEngine(store)
     const size = (profile) =>
@@ -76,7 +76,7 @@ test('tools(v0.7.0): core 面 schema 显著小于 full 面（瘦身回归）', a
 test('tools(v0.7.0): admin 分发到各低频动作（link/forget/diag/seed/history）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools-admin-'))
   try {
-    const store = new MemoryStore(ws, configNoVcs())
+    const store = new MemoryStore(configNoVcs(), { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store), { profile: 'core' })
     const admin = tools.find((t) => t.name === 'devmemory_admin')
@@ -111,7 +111,7 @@ function configNoVcs() {
 test('tools: 每个工具 schema 为 object-rooted 且描述非空', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools2-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store))
     for (const tool of tools) {
@@ -134,7 +134,7 @@ test('tools: 每个工具 schema 为 object-rooted 且描述非空', async () =>
 test('tools: remember 冒烟（写入并返回 id）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools3-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store))
     const remember = tools.find((t) => t.name === 'devmemory_remember')
@@ -142,11 +142,11 @@ test('tools: remember 冒烟（写入并返回 id）', async () => {
     assert.ok(result.id.startsWith('pref-'))
     const status = await tools.find((t) => t.name === 'devmemory_status').execute({}, {})
     assert.equal(status.counts.l3, 1)
-    // v0.2：status 携带 git 与向量检索状态；v0.3：携带 scope
+    // v0.2：status 携带 git 与向量检索状态；v0.12.0：单库，不再有 scope
     assert.ok(status.vcs !== undefined && typeof status.vcs.ready === 'boolean')
     assert.equal(status.embedding.enabled, false)
     assert.equal(status.embedding.degraded, false)
-    assert.equal(status.scope, 'workspace')
+    assert.equal(status.scope, undefined)
     // git 可用环境下 remember 会触发防抖自动提交（异步 git 子进程）；
     // 若在提交结束前 rmdir 临时库会撞上句柄 EBUSY（Windows 时序问题），先 flush 等提交完成。
     await store.flushVcs('测试清理：等待自动提交完成')
@@ -158,7 +158,7 @@ test('tools: remember 冒烟（写入并返回 id）', async () => {
 test('tools: recall 冒烟（写入后可查回）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools4-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store))
     await tools.find((t) => t.name === 'devmemory_remember').execute(
@@ -176,7 +176,7 @@ test('tools: recall 冒烟（写入后可查回）', async () => {
 test('tools: note 拒绝逃逸路径', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-tools5-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const tools = createTools(store, new DigestEngine(store))
     const note = tools.find((t) => t.name === 'devmemory_note')

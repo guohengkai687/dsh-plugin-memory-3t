@@ -19,12 +19,11 @@
  * ── 用法 / 配置解析（本进程没有 DSH 会话，库位必须显式解析）─────────────────────
  *   dev-memory-mcp [options]
  *
- *   --root <dir>            工作区根（记忆库的基准目录）。默认 process.cwd()；
- *                           亦可用环境变量 DEV_MEMORY_ROOT 指定。--root 优先级更高。
- *   --storage-dir <name>    库目录名/路径，默认 `.memory`（相对 root 解析；绝对路径原样）；
+ *   --root <dir>            **会话工作区根**（v0.12.0 起只用于 seed 读取仓库信号，不影响库根）。
+ *                           默认 process.cwd()；亦可用环境变量 DEV_MEMORY_ROOT 指定。
+ *   --storage-dir <name>    库目录名/路径，默认 `.memory`（相对**用户主目录**解析；绝对路径原样）；
  *                           亦可用环境变量 DEV_MEMORY_STORAGE_DIR。
- *   --scope <workspace|user> 记忆库粒度，默认 workspace（每工作区一库）；
- *                           user = 全局一库（基准为用户主目录，此时 --root 仅用于 .gitignore 推断）。
+ *                           注：v0.12.0 起记忆库是**唯一**的（不再按工作区分区），MCP 面与 DSH 面共用同一份库。
  *   --no-vcs                关闭 git 版本回溯（默认开启，等同 mergeConfig 默认值）。
  *   --vcs-branch <name>     git 初始化分支名（默认 main）。
  *   --embedding             开启 Ollama 向量检索融合（默认关闭，纯 BM25）。
@@ -54,7 +53,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import { DEFAULT_CONFIG, mergeConfig, type Scope } from './config.js'
+import { DEFAULT_CONFIG, mergeConfig } from './config.js'
 import { DigestEngine } from './digest.js'
 import { MemoryStore } from './store.js'
 import { createTools, type ToolDefinition, type ToolsProfile } from './tools.js'
@@ -86,7 +85,6 @@ const USAGE = `dev-memory-mcp —— 三层记忆库 MCP stdio 服务器（零�
 选项：
   --root <dir>              工作区根（默认 process.cwd()；环境变量 DEV_MEMORY_ROOT）
   --storage-dir <name>      库目录名/路径（默认 .memory；环境变量 DEV_MEMORY_STORAGE_DIR）
-  --scope <workspace|user>  记忆库粒度（默认 workspace）
   --no-vcs                  关闭 git 版本回溯
   --vcs-branch <name>       git 分支名（默认 main）
   --embedding               开启 Ollama 向量检索融合（默认关闭）
@@ -107,7 +105,6 @@ const USAGE = `dev-memory-mcp —— 三层记忆库 MCP stdio 服务器（零�
 interface CliOptions {
   root: string
   storageDir: string
-  scope: Scope
   vcsEnabled: boolean
   vcsBranch: string | undefined
   embeddingEnabled: boolean
@@ -131,7 +128,6 @@ function parseArgs(argv: string[]): ParseResult {
   const options: CliOptions = {
     root: envRoot !== undefined && envRoot !== '' ? envRoot : process.cwd(),
     storageDir: envStorage !== undefined && envStorage !== '' ? envStorage : DEFAULT_CONFIG.storageDir,
-    scope: 'workspace',
     vcsEnabled: true,
     vcsBranch: undefined,
     embeddingEnabled: false,
@@ -162,12 +158,6 @@ function parseArgs(argv: string[]): ParseResult {
         const value = need(key)
         if (value === null || value.trim() === '') return { ok: false, message: '--storage-dir 需要非空值' }
         options.storageDir = value.trim()
-        break
-      }
-      case '--scope': {
-        const value = need(key)
-        if (value !== 'workspace' && value !== 'user') return { ok: false, message: '--scope 必须为 workspace 或 user' }
-        options.scope = value
         break
       }
       case '--vcs-branch': {
@@ -504,14 +494,15 @@ export async function main(argv: string[]): Promise<number> {
   // 只有显式给出的项才进 mergeConfig，其余取插件默认值（单一真相源）。
   const rawConfig: Record<string, unknown> = {
     storageDir: options.storageDir,
-    scope: options.scope,
     vcs: {
       enabled: options.vcsEnabled,
       ...(options.vcsBranch === undefined ? {} : { branch: options.vcsBranch }),
     },
     ...(options.embeddingEnabled ? { embedding: { enabled: true } } : {}),
   }
-  const store = new MemoryStore(workspaceRoot, mergeConfig(rawConfig))
+  // v0.12.0：库是唯一的（~/.memory 或绝对 storageDir）；--root 只作为"会话工作区"给 seed 用。
+  const store = new MemoryStore(mergeConfig(rawConfig))
+  store.setSessionWorkspace(workspaceRoot)
   try {
     await store.init()
   } catch (error) {
@@ -522,7 +513,7 @@ export async function main(argv: string[]): Promise<number> {
   const tools = createTools(store, new DigestEngine(store), { profile: options.toolsProfile })
   const serverInfo = { name: SERVER_NAME, version: await readVersion() }
   log(
-    `已就绪：工作区根 ${workspaceRoot}，库根 ${store.root}，工具 ${tools.length} 个，` +
+    `已就绪：统一库根 ${store.root}（工作区 ${workspaceRoot} 仅用于 seed 读仓库），工具 ${tools.length} 个，` +
       `vcs=${store.config.vcs.enabled ? 'on' : 'off'}，embedding=${store.config.embedding.enabled ? 'on' : 'off'}，` +
       `tools=${options.toolsProfile}`,
   )

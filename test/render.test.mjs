@@ -84,9 +84,9 @@ test('render: boot 块不看库状态（不可用告警在 status 块）', () =>
   assert.ok(!renderStatusBlock(STATUS, 2000).includes('不可用'))
 })
 
-test('render: status 块标注库根（user scope 提示全局库）', () => {
-  const out = renderStatusBlock({ ...STATUS, root: 'C:/Users/x/.memory', scope: 'user' }, 2000)
-  assert.ok(out.includes('库根：C:/Users/x/.memory（全局库，跨工作区共享）'), out)
+test('render: status 块标注库根（v0.12.0 起统一库）', () => {
+  const out = renderStatusBlock({ ...STATUS, root: 'C:/Users/x/.memory' }, 2000)
+  assert.ok(out.includes('库根：C:/Users/x/.memory（统一库，全部工作区共享）'), out)
   assert.ok(renderStatusBlock(STATUS, 2000).includes('库根：/x/.memory'))
 })
 

@@ -6,7 +6,9 @@ import { Config, DEFAULT_CONFIG, mergeConfig } from '../dist/config.js'
 
 test('config: 默认值完整', () => {
   assert.equal(DEFAULT_CONFIG.storageDir, '.memory')
-  assert.equal(DEFAULT_CONFIG.scope, 'workspace')
+  // v0.12.0：单库——不再有 scope / workspaceDir
+  assert.equal('scope' in DEFAULT_CONFIG, false)
+  assert.equal('workspaceDir' in DEFAULT_CONFIG, false)
   assert.equal(DEFAULT_CONFIG.maxBootTokens, 600)
   assert.equal(DEFAULT_CONFIG.maxRuntimeTokens, 1200)
   assert.equal(DEFAULT_CONFIG.maxSpaceTokens, 800)
@@ -47,10 +49,12 @@ test('config: 负数/非法数值钳制回默认', () => {
   assert.equal(c.digest.maxMessages, 24)
 })
 
-test('config: scope 为 user 时开启全局库，非法值回退 workspace', () => {
-  assert.equal(mergeConfig({ scope: 'user' }).scope, 'user')
-  assert.equal(mergeConfig({ scope: 'bogus' }).scope, 'workspace')
-  assert.equal(mergeConfig({ scope: 42 }).scope, 'workspace')
+test('config(v0.12.0): 单库——scope / workspaceDir 已移除，传进来被忽略', () => {
+  // 旧 profile 可能还留着这两个键：不报错、也不出现在合并结果里
+  assert.equal('scope' in mergeConfig({ scope: 'user' }), false)
+  assert.equal('workspaceDir' in mergeConfig({ workspaceDir: '/tmp/ws' }), false)
+  assert.equal('scope' in DEFAULT_CONFIG, false)
+  assert.equal('workspaceDir' in DEFAULT_CONFIG, false)
 })
 
 test('config: embedding 默认（endpoint/model/timeoutMs）', () => {
@@ -127,10 +131,9 @@ test('config(v0.7.1): Config schema 把 live 字段解析成引用、启动期�
   // 启动期绑定字段必须是普通值（改动 → 重挂载插件，而不是 live 提交）
   assert.equal(isVolatile(parsed.storageDir), false)
   assert.equal(parsed.storageDir, '.memory')
-  assert.equal(isVolatile(parsed.scope), false)
-  assert.equal(parsed.scope, 'workspace')
-  assert.equal(isVolatile(parsed.workspaceDir), false)
-  assert.equal(parsed.workspaceDir, '')
+  // v0.12.0：单库——scope / workspaceDir 已从 schema 移除
+  assert.equal('scope' in parsed, false)
+  assert.equal('workspaceDir' in parsed, false)
   // 解引用后归一化 = 运行时默认值（表单默认值与 DEFAULT_CONFIG 不漂移）
   assert.deepEqual(mergeConfig(parsed), DEFAULT_CONFIG)
 })
@@ -158,8 +161,12 @@ test('config(v0.7.1): schema 序列化含 volatile 标记，且 volatile 不嵌�
   for (const key of ['maxBootTokens', 'maxRuntimeTokens', 'maxSpaceTokens', 'maxViewTokens', 'l3Inject', 'l1MaxCharsPerLine', 'subagentInject', 'toolsProfile', 'embedding', 'digest', 'recall', 'dedupe', 'index', 'recallNudge', 'vcs', 'diag', 'webui', 'seed']) {
     assert.equal(node(rebuilt, key)?.meta?.volatile, true, `${key} 应为 volatile（设置表单可见）`)
   }
-  for (const key of ['storageDir', 'scope', 'workspaceDir']) {
+  for (const key of ['storageDir']) {
     assert.equal(node(rebuilt, key)?.meta?.volatile, undefined, `${key} 不应 volatile（启动期绑定）`)
+  }
+  // v0.12.0：分区字段彻底移除（连序列化里都不该再有）
+  for (const key of ['scope', 'workspaceDir']) {
+    assert.equal(node(rebuilt, key), undefined, `${key} 已随单库架构移除`)
   }
   // schemastery 禁止 volatile 嵌套 volatile：组内字段不能再标
   const vcs = node(rebuilt, 'vcs')
@@ -167,7 +174,7 @@ test('config(v0.7.1): schema 序列化含 volatile 标记，且 volatile 不嵌�
     assert.equal(node(vcs, key)?.meta?.volatile, undefined, `vcs.${key} 不应再标 volatile`)
   }
   const serialized = JSON.stringify(json)
-  for (const key of ['webui', 'diag', 'recallNudge', 'vcs', 'embedding', 'digest', 'recall', 'seed', 'workspaceDir', 'scope', 'maxBootTokens', 'maxRuntimeTokens', 'maxSpaceTokens']) {
+  for (const key of ['webui', 'diag', 'recallNudge', 'vcs', 'embedding', 'digest', 'recall', 'seed', 'storageDir', 'maxBootTokens', 'maxRuntimeTokens', 'maxSpaceTokens']) {
     assert.ok(serialized.includes(key), `schema 序列化缺字段 ${key}`)
   }
 })

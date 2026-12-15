@@ -186,8 +186,6 @@ export type StoreAvailability = 'ok' | 'empty' | 'unavailable'
 export interface StoreStatus {
   ready: boolean
   root: string
-  /** 记忆库粒度（v0.3）：user = 全局共享一库。 */
-  scope?: 'workspace' | 'user'
   /** v0.6.5：三态可用性（区分"空库"与"库不可用"）。 */
   availability?: StoreAvailability
   /** v0.6.5：不可用原因（availability === 'unavailable' 时有值）。 */
@@ -236,7 +234,7 @@ export interface StoreStatus {
  * 且历史里会堆积 N 份互相"supersede"的旧快照。
  *
  * v0.8.0（B1 跨工作区串库修复）：库根**不再是常量**——DSH 的 `systemPrompt.context`
- * 在 web 进程里是全局注册，`text()` 拿不到"当前是哪个会话"（scope 从 context 取不到
+ * 在 web 进程里是全局注册，`text()` 拿不到"当前是哪个会话"（会话工作区从 context 取不到
  * agent 时只能退化成进程级状态），一旦按"最后绑定的库"渲染，多工作区并行会互相串根，
  * 文本还会随会话变化破坏 prefix 缓存。因此库根、不可用告警等**会话相关**信息
  * 一律下放到每会话一次的 `renderStatusBlock`（那里 store 已按会话 cwd 正确解析）。
@@ -285,7 +283,7 @@ export function renderStatusBlock(status: StoreStatus, budget: number): string {
   const lines = [
     '[dev-memory 会话状态]（本次会话快照，非实时；需要最新用 devmemory_status）',
     // v0.8.0（B1）：库根从 boot 块下放到这里——status 由**本会话**的 store 产出，多工作区并行不会串根
-    `- 库根：${status.root}${status.scope === 'user' ? '（全局库，跨工作区共享）' : ''}`,
+  `- 库根：${status.root}（统一库，全部工作区共享）`,
     `- 条目：L3 ${status.counts.l3} 条 / L2 ${status.counts.l2} 篇 / L1 ${status.counts.l1} 份流水`,
     `- ${renderVcsLine(status.vcs, status.ready)}`,
     `- ${renderEmbeddingLine(status.embedding)}`,

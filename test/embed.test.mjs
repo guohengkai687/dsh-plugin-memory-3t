@@ -61,7 +61,7 @@ async function makeStore(embedding) {
     vcs: { ...DEFAULT_CONFIG.vcs, enabled: false },
     embedding: { ...DEFAULT_CONFIG.embedding, ...embedding },
   }
-  const store = new MemoryStore(ws, config)
+  const store = new MemoryStore(config, { baseDir: ws })
   return { ws, store }
 }
 

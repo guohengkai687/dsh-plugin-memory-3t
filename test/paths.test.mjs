@@ -10,24 +10,21 @@ const ws = join(parse(process.cwd()).root, 'ws')
 const absOther = resolve(parse(ws).root, 'mem')
 const norm = (p) => p.replaceAll('\\', '/')
 
-test('paths: resolveRoot 相对基于工作区根', () => {
-  assert.equal(norm(resolveRoot(ws, '.memory')), norm(join(ws, '.memory')))
-  assert.equal(norm(resolveRoot(ws, '.memory/')), norm(join(ws, '.memory'))) // resolve 归一化尾斜杠
-})
-
-test('paths: resolveRoot 绝对原样', () => {
-  assert.equal(resolveRoot(ws, absOther), absOther)
-})
-
-test('paths: resolveRoot user scope 基于用户主目录（全局一库）', () => {
+// v0.12.0 单库：resolveRoot(storageDir, baseDir=homedir)
+test('paths: resolveRoot 相对路径默认基于用户主目录', () => {
   const home = homedir().replaceAll('\\', '/')
-  assert.equal(norm(resolveRoot(ws, '.memory', 'user')), home + '/.memory')
-  // 绝对路径在 user scope 下仍原样（可覆盖全局库位置）
-  assert.equal(resolveRoot(ws, absOther, 'user'), absOther)
+  assert.equal(norm(resolveRoot('.memory')), home + '/.memory')
+  assert.equal(norm(resolveRoot('.memory/')), home + '/.memory') // resolve 归一化尾斜杠
+})
+
+test('paths: resolveRoot 基准目录可覆盖（测试/迁移用），绝对路径原样', () => {
+  assert.equal(norm(resolveRoot('.memory', ws)), norm(join(ws, '.memory')))
+  assert.equal(resolveRoot(absOther), absOther)
+  assert.equal(resolveRoot(absOther, ws), absOther, '绝对 storageDir 不受 baseDir 影响')
 })
 
 test('paths: safeJoin 正常拼接', () => {
-  const root = resolveRoot(ws, '.memory')
+  const root = resolveRoot('.memory')
   assert.equal(norm(safeJoin(root, 'spaces', 'a.md')), norm(join(root, 'spaces', 'a.md')))
 })
 

@@ -48,7 +48,7 @@ test('lifecycle: apply 注册 skill/boot/工具/事件', async () => {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
     // vcs 关闭：apply 异步 init 不 await，避免 git 冷启动进程与清理期的 rm 竞争（EBUSY）
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
 
     // skill 注册 1 次
     assert.equal(calls.skills.length, 1)
@@ -89,7 +89,7 @@ test('lifecycle: pre-step 记录消息并注入提醒（预算内）', async () 
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', recall: { highScore: 0.6 }, vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), recall: { highScore: 0.6 }, vcs: { enabled: false } })
     const preStep = calls.on.get('agent/pre-step')
     const created = calls.on.get('agent/created')
 
@@ -153,14 +153,14 @@ test('lifecycle: init 失败仍完成注册（fail-open）', async () => {
   }
 })
 
-test('lifecycle: workspace 根跟随会话 header.cwd（v0.3.1），工具用 getter 解析到新库', async () => {
+test('lifecycle(v0.12.0): 会话工作区只影响 seed 目标，库根恒为同一个统一库', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-life5-'))
   const ws2 = await mkdtemp(join(tmpdir(), 'dm3t-life6-'))
   const cwd = process.cwd()
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     // v0.8.0（B1）：boot 块恒定（systemPrompt 全局注册拿不到当前会话），不得再出现库根
@@ -171,23 +171,24 @@ test('lifecycle: workspace 根跟随会话 header.cwd（v0.3.1），工具用 ge
     const rememberTool = calls.tools.find((t) => t.name === 'devmemory_remember')
     assert.ok(statusTool && rememberTool)
 
-    // 无 header.cwd 的 agent：库根 = 进程 cwd（旧行为回退），按 exec.agent 解析
+    // 无 header.cwd 的 agent：库根仍是统一库（不再回退进程 cwd）
     const agentA = { id: 'a1' }
     await calls.on.get('agent/created')({ agent: agentA, source: 'startup' })
     const statusA = await statusTool.execute({}, { agent: agentA })
-    assert.equal(statusA.root, join(ws, '.memory'), '无 cwd 的会话应回退进程 cwd: ' + statusA.root)
+    assert.equal(statusA.root, join(ws, '.memory'), '统一库根: ' + statusA.root)
 
-    // 带 session.header.cwd 的 agent：库根切换到会话真实工作区
+    // 带 session.header.cwd（另一个工作区）的 agent：库根**不切换**（v0.12.0 单库）
     const agentB = { id: 'b1', session: { header: { cwd: ws2 } } }
     await calls.on.get('agent/created')({ agent: agentB, source: 'startup' })
     const statusB = await statusTool.execute({}, { agent: agentB })
-    assert.equal(statusB.root, join(ws2, '.memory'), '工具应按 exec.agent 解析到会话工作区库: ' + statusB.root)
+    assert.equal(statusB.root, join(ws, '.memory'), '另一个工作区的会话必须共用同一个库: ' + statusB.root)
+    assert.notEqual(statusB.root, join(ws2, '.memory'), '不得再按会话工作区派生出第二个库')
 
-    // 工具按 exec.agent 动态解析到会话工作区库（写读闭环）
-    const remembered = await rememberTool.execute({ content: '工作区根解析回归：库应落在工作区', kind: 'context' }, { agent: agentB })
+    // 两个会话写同一库：写入可见
+    const remembered = await rememberTool.execute({ content: '单库回归：不同工作区共用一份记忆', kind: 'context' }, { agent: agentB })
     assert.ok(remembered.id)
     const status = await statusTool.execute({}, { agent: agentB })
-    assert.equal(status.root, join(ws2, '.memory'), '工具应解析到会话工作区库: ' + status.root)
+    assert.equal(status.root, join(ws, '.memory'))
     assert.equal(status.counts.l3, 1)
   } finally {
     process.chdir(cwd)
@@ -197,14 +198,14 @@ test('lifecycle: workspace 根跟随会话 header.cwd（v0.3.1），工具用 ge
   }
 })
 
-test('lifecycle: pre-step/turn-stopping 按 payload.agent 工作区绑定（v0.6.4 回归：不得串库）', async () => {
+test('lifecycle(v0.12.0): pre-step/turn-stopping 不再按 payload.agent 切库（两个工作区写同一库）', async () => {
   const ws1 = await mkdtemp(join(tmpdir(), 'dm3t-ws1-'))
   const ws2 = await mkdtemp(join(tmpdir(), 'dm3t-ws2-'))
   const cwd = process.cwd()
   try {
     process.chdir(ws1)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws1, '.memory'), vcs: { enabled: false } })
     await settle()
 
     const created = calls.on.get('agent/created')
@@ -220,23 +221,30 @@ test('lifecycle: pre-step/turn-stopping 按 payload.agent 工作区绑定（v0.6
 
     const next = async () => ({ kind: 'enter', messages: [] })
 
-    // agent2 与 agent1 交错：agent2 的 pre-step 必须写进 ws2 库，而不是"最近 created 的 ws2/上次 active"
+    // v0.12.0：两个会话都写同一份库，交错调用不再产生"串库"问题（因为只有一个库）
     await preStep({ agent: agent2, messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: '第二个工作区的消息' }] }], turn: 1, step: 1, signal: undefined }, next)
     await settle()
     let s = await statusTool.execute({})
-    assert.equal(s.root, join(ws2, '.memory'), 'pre-step 应按 payload.agent 绑定 ws2: ' + s.root)
-    assert.ok(s.counts.l1 >= 1, 'ws2 库应有 L1 流水，而非串到 ws1')
+    assert.equal(s.root, join(ws1, '.memory'), 'pre-step 写入统一库: ' + s.root)
+    assert.ok(s.counts.l1 >= 1, '统一库应有 L1 流水')
 
-    // turn-stopping 同样按 payload.agent 绑定
     await turnStopping({ agent: agent2, turn: 1, signal: undefined })
     s = await statusTool.execute({})
-    assert.equal(s.root, join(ws2, '.memory'), 'turn-stopping 应按 payload.agent 绑定 ws2: ' + s.root)
+    assert.equal(s.root, join(ws1, '.memory'), 'turn-stopping 写入统一库: ' + s.root)
 
-    // 关键回归点：agent1 的 pre-step 必须切回 ws1（修复前 ensureStore() 无参沿用 active → 串到 ws2）
+    // agent1 的 pre-step 也写同一库（旧版这里本应"切回 ws1"；现在无需切换）
     await preStep({ agent: agent1, messages: [{ id: 'm2', role: 'user', content: [{ type: 'text', text: '第一个工作区的消息' }] }], turn: 1, step: 1, signal: undefined }, next)
     await settle()
     s = await statusTool.execute({})
-    assert.equal(s.root, join(ws1, '.memory'), 'pre-step 应按 payload.agent 绑定 ws1（修复前会串到 ws2）: ' + s.root)
+    assert.equal(s.root, join(ws1, '.memory'), '两个工作区共用一个库根: ' + s.root)
+    // 两次 pre-step 的流水都进了同一个 L1 文件
+    const { readFile } = await import('node:fs/promises')
+    const { readdir } = await import('node:fs/promises')
+    const runtimeDir = join(ws1, '.memory', 'runtime')
+    const files = await readdir(runtimeDir)
+    const merged = (await Promise.all(files.map((f) => readFile(join(runtimeDir, f), 'utf8')))).join('\n')
+    assert.ok(merged.includes('第一个工作区的消息'), merged)
+    assert.ok(merged.includes('第二个工作区的消息'), merged)
   } finally {
     process.chdir(cwd)
     await settle()
@@ -253,7 +261,7 @@ test('lifecycle: subagent 继承父会话视图（L1 回放 / L3 top-k）', asyn
     const { ctx, calls } = makeStubContext()
     // v0.6.6：L3 默认不注入（off），本用例校验"显式开启 + subagent 继承"路径
     // v0.7.0：subagent 继承注入改为显式开启（subagentInject: true），默认已改为不注入
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false }, l3Inject: 'salience', subagentInject: true })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false }, l3Inject: 'salience', subagentInject: true })
     await settle()
 
     // 手工种一条高活跃 L3（模拟已积累的记忆）
@@ -313,11 +321,12 @@ test('lifecycle: subagent 继承父会话视图（L1 回放 / L3 top-k）', asyn
   } finally {
     process.chdir(cwd)
     await settle()
-    await rm(ws, { recursive: true, force: true })
+    // v0.12.0：库在 <ws>/.memory，后台 init/写入可能仍在跑 → 清理带重试
+    await rm(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
-test('lifecycle: 库根 A→B→A 切换后复用已初始化的库（v0.6.3 回归：vcs 不得静默降级）', { skip: !GIT_OK && '本机无 git，跳过集成测试' }, async () => {
+test('lifecycle(v0.12.0): 会话反复切换工作区不换库，vcs 只初始化一次且保持就绪', { skip: !GIT_OK && '本机无 git，跳过集成测试' }, async () => {
   const wsA = await mkdtemp(join(tmpdir(), 'dm3t-swA-'))
   const wsB = await mkdtemp(join(tmpdir(), 'dm3t-swB-'))
   const cwd = process.cwd()
@@ -326,41 +335,39 @@ test('lifecycle: 库根 A→B→A 切换后复用已初始化的库（v0.6.3 回
     process.chdir(wsA)
     const { ctx, calls } = makeStubContext()
     // 本用例的观测点就是 vcs 是否被 init，所以必须开启 vcs（其余 lifecycle 用例都关着）
-    apply(ctx, { storageDir: '.memory', vcs: { debounceMs: 50 } })
+    apply(ctx, { storageDir: join(wsA, '.memory'), vcs: { debounceMs: 50 } })
 
     const sessionStart = calls.on.get('agent/created')
     const statusTool = calls.tools.find((t) => t.name === 'devmemory_status')
     const agentAt = (dir) => ({ id: 'a:' + dir, session: { header: { cwd: dir } } })
-    const statusFor = async (dir) => {
-      const s = await statusTool.execute({}, {})
-      return s.root === join(dir, '.memory') ? s : null
-    }
-    const waitReady = async (dir) => {
+    const waitReady = async () => {
       for (let i = 0; i < 80; i += 1) {
-        const s = await statusFor(dir)
-        if (s !== null && s.vcs.ready === true) return true
+        const s = await statusTool.execute({}, {})
+        if (s.root === join(wsA, '.memory') && s.vcs.ready === true) return s
         await new Promise((r) => setTimeout(r, 50))
       }
-      return false
+      return null
     }
 
     // 进入 A：完成 init
     await sessionStart({ agent: agentAt(wsA), source: 'startup' })
-    assert.ok(await waitReady(wsA), '首次进入 A 应完成 vcs 初始化')
+    const first = await waitReady()
+    assert.ok(first !== null, '首次进入应完成 vcs 初始化')
 
-    // 切到 B：另一个库根，独立 init
+    // 切到另一个工作区：v0.12.0 单库——库根不变，不应出现第二个库
     await sessionStart({ agent: agentAt(wsB), source: 'startup' })
-    assert.ok(await waitReady(wsB), '切到 B 应完成 vcs 初始化')
+    const switched = await statusTool.execute({}, {})
+    assert.equal(switched.root, join(wsA, '.memory'), '切换工作区不得换库: ' + switched.root)
+    assert.equal(switched.vcs.ready, true, 'vcs 保持就绪（同一实例，未重复 init）')
 
-    // 切回 A：修复前这里会为 A 新建实例却跳过 init → available/ready 恒为 false 且 lastError 为 null
+    // 切回：仍是同一个库实例
     await sessionStart({ agent: agentAt(wsA), source: 'startup' })
-    const back = await statusFor(wsA)
-    assert.ok(back !== null, '应切回 A 的库根')
-    assert.equal(back.vcs.available, true, '回到 A 后 vcs 应可用（复用已初始化实例）')
-    assert.equal(back.vcs.ready, true, '回到 A 后 vcs 应就绪，不得静默降级')
+    const back = await statusTool.execute({}, {})
+    assert.equal(back.root, join(wsA, '.memory'))
+    assert.equal(back.vcs.available, true, 'vcs 应可用')
+    assert.equal(back.vcs.ready, true, 'vcs 应就绪，不得静默降级')
     assert.equal(back.vcs.degraded, false)
     assert.equal(back.vcs.lastError, null)
-    assert.ok(Number(back.vcs.commits) >= 1, '回到 A 后应能读到提交历史')
   } finally {
     process.chdir(cwd)
     await settle()
@@ -379,7 +386,7 @@ test('lifecycle: 兼听 session-start/created（幂等 + clear/compact 重装 + 
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     const onSessionStart = calls.on.get('agent/session-start')
@@ -448,7 +455,7 @@ test('lifecycle(v0.6.6): L3 默认不注入（off）；显式 salience 才注入
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     const { mkdir, writeFile } = await import('node:fs/promises')
@@ -502,7 +509,7 @@ test('lifecycle(v0.6.6): L1 回放剔除本会话自己的 prompt，保留跨会
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     // 手工种一份历史流水：一条与本次会话 prompt 相同（应被剔除），一条跨会话旧流水（应保留）
@@ -554,7 +561,7 @@ test('lifecycle(v0.6.6): maxViewTokens 全局兜底（任何块单独预算再�
     const { ctx, calls } = makeStubContext()
     // 各块预算放大、全局预算收紧到 100：视图总量必须被全局预算压住
     apply(ctx, {
-      storageDir: '.memory',
+      storageDir: join(ws, '.memory'),
       vcs: { enabled: false },
       maxViewTokens: 100,
       maxRuntimeTokens: 100000,
@@ -597,7 +604,7 @@ test('lifecycle(v0.7.0): subagent 默认不注入视图/提醒（工具仍在）
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     // 种一条 L1 流水，保证父会话一定有内容可注入
@@ -639,7 +646,7 @@ test('lifecycle(v0.7.0): L1 回放逐行摘要 + 整行截断（不切半句）'
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false }, l1MaxCharsPerLine: 40, maxRuntimeTokens: 100 })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false }, l1MaxCharsPerLine: 40, maxRuntimeTokens: 100 })
     await settle()
 
     const { mkdir, writeFile } = await import('node:fs/promises')
@@ -686,7 +693,7 @@ test('lifecycle(v0.7.0): pre-step 早于启动边也注入一次（headless 时�
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
 
     const { mkdir, writeFile } = await import('node:fs/promises')
@@ -724,7 +731,7 @@ test('lifecycle(v0.7.0): parentSession 为空串按根会话处理（不得误�
   try {
     process.chdir(ws)
     const { ctx, calls } = makeStubContext()
-    apply(ctx, { storageDir: '.memory', vcs: { enabled: false } })
+    apply(ctx, { storageDir: join(ws, '.memory'), vcs: { enabled: false } })
     await settle()
     const preStep = calls.on.get('agent/pre-step')
     const next = async () => ({ kind: 'enter', messages: [] })

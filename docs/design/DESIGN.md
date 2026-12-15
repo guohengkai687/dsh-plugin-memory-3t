@@ -218,8 +218,8 @@ L1 流水格式：
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `storageDir` | `.memory` | 相对基准目录（workspace=工作区根 / user=用户主目录）；可为绝对路径 |
-| `scope` | `workspace` | 记忆库粒度（**v0.3 已实现**）：`workspace`（每工作区一库）/ `user`（全局一库，默认 `~/.memory`，不碰工作区 `.gitignore`） |
+| `storageDir` | `.memory` | **唯一**库根（v0.12.0 单库）：相对路径基于用户主目录；可为绝对路径 |
+| ~~`scope`~~ / ~~`workspaceDir`~~ | — | **v0.12.0 移除**：不再分区，全部工作区共用一份记忆 |
 | `maxBootTokens` / `maxRuntimeTokens` / `maxSpaceTokens` | 600 / 1200 / 800 | 三层注入预算 |
 | `embedding.enabled` | false | Ollama 向量检索开关，默认本地 BM25 |
 | `digest` 系列 | — | 收尾消息数阈值（24）、promote 条数上限（20）、补齐次数上限 |
@@ -378,7 +378,7 @@ dsh-plugin-memory-3t/
 ├── cordis.patch.yml        # 按 DSH 约定 bundle patch（- insert 插件条目）
 ├── src/
 │   ├── index.ts            # 入口（生命周期接线：agent/created（库根绑定+视图+继承）/pre-step/turn-stopping + 设置桥接线）
-│   ├── store.ts            # 三层读写 + 权限 + 审计（scope: workspace|user 库根）
+│   ├── store.ts            # 三层读写 + 权限 + 审计（v0.12.0：单一库根 = ~/.memory 或绝对 storageDir）
 │   ├── indexer.ts          # BM25 索引 惰性重建/查询
 │   ├── embed.ts            # Ollama embedding（可选，fail-open 降级）
 │   ├── vcs.ts              # git 回溯管理层（嵌套/分离仓库、防抖提交、history/diff/restore）
@@ -391,13 +391,15 @@ dsh-plugin-memory-3t/
 │   ├── shared.ts           # 服务端/客户端共享纯常量（i18n namespace / 设置条目 id / PLUGIN_VERSION）
 │   ├── digest.ts           # 沉淀流程
 │   ├── tools.ts            # devmemory_* 工具（core 6 个 / full 12 个）
-│   ├── config.ts           # 三档 token 预算 + scope + 开关 + webui 组（远少于 57 项）
+│   ├── config.ts           # 三档 token 预算 + 开关 + webui 组（v0.12.0 去掉 scope/workspaceDir）
 │   ├── render.ts           # boot 块 / L1 回放 / L3 top-k 渲染与 token 钳制
-│   ├── paths.ts            # 库根解析（workspace/user 基准）+ 防逃逸拼接
+│   ├── paths.ts            # 库根解析（v0.12.0：resolveRoot(storageDir, baseDir=homedir)）+ 防逃逸拼接
+│   ├── unify.ts            # 多库合并（v0.12.0）：L1 行去重 / L2·L3 同路径同 id 改名 / 报告与幂等
 │   └── frontmatter.ts      # L3 条目 frontmatter 解析/序列化
 ├── src/client/             # 浏览器 bundle 源码（tsdown → client/client.js）
-│   ├── index.tsx           # 客户端插件：configForms.get(条目 id) + whileServed → settings.section 独立设置页
-│   ├── section.tsx         # 设置页（v0.5.4 起纯参数面：打开面板入口 + 完整表单，状态卡已移除）
+│   ├── index.tsx           # 客户端插件：configForms.get(条目 id) → 注册 conversation.view「记忆」（v0.11 起，原 settings.section 设置页移除）
+│   ├── view.tsx            # 会话视图外壳：左栏参数表单 / 右栏记忆面板（宽屏并排，≤900px 上下堆叠）
+│   ├── panel.tsx           # 右栏只读面板：库状态 + 诊断 + 跨层检索（同源 fetch /dev-memory/api/*）
 │   ├── form.tsx            # staged 编辑表单核心（组/标量字段，form.set）
 │   ├── contract.ts         # 浏览器侧最小契约（ConfigForm/ConfigFormSnapshot/slots/locale，编译期擦除）
 │   └── locales.ts          # zh/en 文案
@@ -417,7 +419,7 @@ DSH 0.1.7-rc.1 同时改了三处对外契约，插件在 v0.7.1–v0.7.4 逐项
 | 契约 | 0.1.1 时代（旧） | 0.1.7 起（现） | 落点 |
 |---|---|---|---|
 | 设置字段声明 | `@deepseek-ai/dsh-settings` 的 `installSettingsSection(ctx, ns, schema, entry, hooks)` 注册 namespace | 插件导出 schemastery `Config`，live 字段标 `.volatile()`；`ctx.settings` 按 **profile 条目 id** 投影 volatile 字段 | `src/config.ts`（schema）、`src/settings.ts`（桥） |
-| 表单读写 | 客户端 `ctx.settingsScope.bind({ namespace })` | 客户端 `ctx.configForms.get(条目 id)`（`getSnapshot/subscribe/set`）+ `whileServed([id])` 按宿主是否服务该 namespace 挂/摘页面 | `src/client/index.tsx`、`form.tsx`、`contract.ts` |
+| 表单读写 | 客户端 `ctx.settingsScope.bind({ namespace })` | 客户端 `ctx.configForms.get(条目 id)`（`getSnapshot/subscribe/set`）；v0.5–v0.10 用 `whileServed([id])` 挂/摘 `settings.section` 页，**v0.11.0 起改为常驻 `conversation.view`**（不门控） | `src/client/index.tsx`、`form.tsx`、`contract.ts` |
 | 写入落点 | Host 设置文档（settings.yaml 用户层） | **profile 的 `cordis.patch.yml`**（`ctx.settings.update/replace/mutate`） | 无需插件代码，DSH `config-editor` |
 | live 生效 | `onChange` 回调给一份完整有效配置 | loader 把新值提交进 volatile 引用 + 向插件 fiber 派发 `loader/volatile-update`；插件重新解引用并 `applyEffective` 原地更新 | `src/settings.ts`、`src/config.ts`（`isVolatile` 解引用） |
 | 自动页面 | 无此概念 | 自带页面需 `child.settings.configure({ auto: false }, ctx.fiber)` 抑制宿主按 schema 生成的重复页 | `src/index.ts` → `installSettingsPresentationPolicy` |
@@ -432,7 +434,7 @@ v1 把"创建时那个环境"的两样东西写死进了库文件：**绝对库�
 
 | 类别 | 字段 | 性质 |
 |---|---|---|
-| 库身份（环境无关） | `identity.storageDir`、`identity.scope` | 跨机器/跨平台可移植；库根永远由运行时 `workspace 根 + storageDir` 解析 |
+| 库身份（环境无关） | `identity.storageDir` | 跨机器/跨平台可移植；v0.12.0 起库根只由 `storageDir` 决定（与会话工作区 / 进程 cwd 无关） |
 | 库自身状态 | `createdAt`、`digest`、`counters` | 属于库，迁移时保留 |
 | 打开环境（诊断） | `lastOpen.{at,root,platform,node}` | 每次打开刷新；**不是权威来源**，只用于"这份库最近被谁在哪打开过" |
 | 写入者 | `pluginVersion`、`updatedAt` | 每次 `writeMeta` 刷新 `updatedAt`；插件版本变化时刷新一次 |

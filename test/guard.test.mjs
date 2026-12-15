@@ -9,7 +9,7 @@ import { renderBootBlock, renderStatusBlock } from '../dist/render.js'
 import { MemoryStore } from '../dist/store.js'
 
 function makeStore(ws, extra = {}) {
-  return new MemoryStore(ws, mergeConfig({ storageDir: '.memory', vcs: { enabled: false }, ...extra }))
+  return new MemoryStore(mergeConfig({ storageDir: '.memory', vcs: { enabled: false }, ...extra }), { baseDir: ws })
 }
 
 test('guard: 三态可用性 empty → ok → unavailable（降级 ≠ 空库）', async () => {
@@ -48,37 +48,6 @@ test('guard: 三态可用性 empty → ok → unavailable（降级 ≠ 空库）
   }
 })
 
-test('guard: 库根来源守卫拒绝写入、保留读取，并可解除', async () => {
-  const ws = await mkdtemp(join(tmpdir(), 'dm3t-guard-'))
-  const store = makeStore(ws)
-  try {
-    await store.init()
-    await store.remember({ kind: 'context', content: '守卫前写入的内容' })
+// v0.12.0：原「库根来源守卫」用例已删除——单库架构下库根恒为 ~/.memory，
+// "按进程 cwd 建出跑偏的库"这一失效模式不存在，守卫连同 setWriteGuard / writeGuardReason 一起移除。
 
-    store.setWriteGuard('会话未提供真实工作区根（测试）')
-    assert.match(store.writeGuardReason, /测试/)
-
-    // 三类写入全部被拒
-    await assert.rejects(() => store.remember({ kind: 'context', content: '守卫后' }), /写入被拒绝/)
-    await assert.rejects(() => store.note({ relPath: 'notes/x', body: '内容' }), /写入被拒绝/)
-    await assert.rejects(() => store.appendRuntime(new Date(), '- user: 内容'), /写入被拒绝/)
-
-    // 读取与检索不受影响（fail-open：只拦写，不打断使用）
-    const hit = await store.recall('守卫前')
-    assert.ok(hit.l3.length >= 1, '守卫生效时检索仍应可用')
-    assert.equal((await store.status()).availability, 'ok')
-
-    // 解除守卫 → 恢复写入
-    store.setWriteGuard(null)
-    assert.equal(store.writeGuardReason, null)
-    await store.remember({ kind: 'context', content: '守卫解除后' })
-    assert.equal((await store.listEntries()).length, 2)
-
-    // 守卫生效时记了一条 unexpected 诊断（异步落盘，稍等）
-    await new Promise((r) => setTimeout(r, 120))
-    const summary = await store.diag.summary()
-    assert.ok(summary.total >= 1, '守卫生效应留下诊断记录')
-  } finally {
-    await rm(ws, { recursive: true, force: true })
-  }
-})

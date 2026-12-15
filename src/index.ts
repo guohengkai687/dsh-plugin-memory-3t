@@ -12,8 +12,9 @@
  *   payload 只有 `{agent}`，没有 source）。
  *   v0.6.5 起**两者兼听**（同一 handler + 幂等守卫，任一边存在都能工作），并用 source 处理
  *   `clear`/`compact`（上下文被重置/压缩 → 已注入的会话视图已不在上下文里，需重装并允许再注一次）。
- * - 工作区根（v0.3.1）：按会话真实工作区 agent.session.header.cwd 解析，不再假设进程 cwd；
- *   回退链 workspaceDir 固定 > 会话工作区根 > process.cwd()（headless/旧形态）。
+ * - 记忆库（v0.12.0：**单一库**）：库根恒为 `~/.memory`（或配置里的绝对 storageDir），
+ *   全部工作区/会话共用一份记忆；会话工作区（session.header.cwd）只用于 seed 读哪个仓库。
+ *   v0.3.1–v0.11 的"按会话工作区解析库根"与 v0.6.5 的写入守卫在此一并移除。
  * - system-prompt：dev-memory-boot context（order -200，**静态文本**：逐请求注入但逐字节恒定，
  *   不携带任何易变状态，故不破坏 prefix 缓存）。
  * - 注入时机（v0.6.5 重构）：召回内容（状态块 + L1 回放 + L3 top-k）改为**每会话首次 pre-step
@@ -42,7 +43,6 @@ import { createLlmClient, resolveLlmService, sessionRouteOf, type LlmRoute } fro
 import { NUDGE_MESSAGE, pickNudgeTarget, RecallNudgeController } from './nudge.js'
 import { approximateTokens, clampLines, clampTokens, dropReplayedPrompts, isReplayedPrompt, normalizeForDedup, renderBootBlock, renderRuntimeBlock, renderSpaceBlock, renderStatusBlock, takeWithinBudget } from './render.js'
 import { seedLibrary } from './seed.js'
-import { resolveRoot } from './paths.js'
 import { loadMemorySkillContent, MEMORY_SKILL_DESCRIPTION, MEMORY_SKILL_INVOCATION, MEMORY_SKILL_NAME, MEMORY_SKILL_WHEN_TO_USE } from './skill.js'
 import { MemoryStore } from './store.js'
 import { applyEffective, installDevMemorySettings, installSettingsPresentationPolicy } from './settings.js'
@@ -74,7 +74,7 @@ export const inject = ['systemPrompt', 'skills', 'tools']
  *
  * loader 通过 `fiber.runtime.Config` 读取它：只有声明了 `.volatile()` 的字段会出现在设置表单里，
  * 表单命名空间 = profile 条目 id（`dsh-plugin-memory-3t`），写入持久化到 profile 的
- * cordis.patch.yml。普通字段（storageDir/scope/workspaceDir）刻意不标记，改动即重挂载插件。
+ * cordis.patch.yml。普通字段（storageDir）刻意不标记，改动即重挂载插件（v0.12.0 起库唯一）。
  */
 export { Config } from './config.js'
 
@@ -158,9 +158,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     /* logger 不可用时静默 */
   }
   const config: Config = mergeConfig(rawConfig)
-  // v0.3.1：workspace 根按会话真实工作区（agent.session.header.cwd，DSH 规范）解析，
-  // 不再假设进程 cwd。优先级：config.workspaceDir 显式固定 > 会话工作区根 > process.cwd()（headless/旧形态回退）。
-  const pinnedWorkspace = config.workspaceDir.trim() !== '' ? resolve(config.workspaceDir.trim()) : null
+  // v0.12.0：单库架构——库根恒为 `~/.memory`（或配置里的绝对 storageDir），不再按会话工作区解析。
 
   const agentViews = new WeakMap<object, AgentView>()
   const viewBySession = new Map<string, AgentView>()
@@ -204,9 +202,9 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     return 'lifecycle'
   }
 
-  // ------------------------------------------------------------ 记忆库（按工作区懒解析，v0.3.1）
+  // ------------------------------------------------------------ 记忆库（v0.12.0：单一库，全工作区共享）
 
-  let active: { store: MemoryStore; engine: DigestEngine; root: string } | null = null
+  let active: { store: MemoryStore; engine: DigestEngine } | null = null
   /** v0.10.0：最近一次会话的模型路由（手动 op=evolve 时作为「当前会话模型」的默认值）。 */
   let latestSessionRoute: LlmRoute | undefined
   /** v0.10.4：最近一次会话 id——opencode-go 等 provider 需要它生成 x-opencode-session 路由头。 */
@@ -218,63 +216,24 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
    */
   let latestLlmService: unknown
   /**
-   * 库根 → 已建实例的缓存（v0.6.3）。
+   * 取记忆库实例（v0.12.0：**进程内唯一**，库根固定）。
    *
-   * 必须缓存**实例本身**，不能只记"该根已 init 过"：库根 A→B→A 来回切换时，
-   * 后者会为 A 新建一个实例却跳过它的 init()，使该实例的 GitVcs 永远停在默认值
-   * （available=false / ready=false，且 lastError 为 null），自动提交被静默吞掉、
-   * diag 也无任何记录。缓存实例则保证每个根只有一份实现，复访直接复用。
-   */
-  const storeCache = new Map<string, { store: MemoryStore; engine: DigestEngine }>()
-
-  /**
-   * 取当前工作区的记忆库。会话工作区根与已建库根不同时切换（每个库根只建一次实例、
-   * 只 init 一次，fail-open）。
-   * sessionCwd 缺省：
-   * - 已建库 → 沿用当前库（工具/边界回调在会话内执行，会话启动已绑定正确工作区；
-   *   绝不用进程 cwd 把库"切回去"）；
-   * - 未建库 → 回退 process.cwd()（headless / CLI 形态与旧行为一致）。
+   * v0.3–v0.11 这里按"会话工作区根"解析出各自的库、并用 `storeCache` 按根缓存实例。
+   * v0.12.0 起所有工作区共用一份记忆：库根恒为 `~/.memory`（或配置里的绝对 storageDir），
+   * 因此只需一份实例，`sessionCwd` 只用来刷新 `store.sessionWorkspaceRoot`（供 seed 读仓库信号）。
    *
-   * v0.6.4：所有**带会话上下文**的路径（agent/created / pre-step / turn-stopping）
-   * 必须显式传 sessionCwd（payload.agent 的 session.header.cwd）；不带 cwd 的调用
-   * 只有 headless 工具路径与 apply 期显式钉死（workspaceDir）/ user 全局库，
-   * 否则会按进程 cwd 建出"跑偏"的空库。
+   * 顺带移除了 v0.6.5 的"库根来源守卫"：那个守卫防的是"按进程 cwd 建出跑偏的库"，
+   * 而现在的库根与 cwd / 会话工作区无关，失效模式不存在了。
    */
-  const ensureStore = (
-    sessionCwd?: string,
-    opts?: { sessionContext?: boolean },
-  ): { store: MemoryStore; engine: DigestEngine } => {
-    const fromSession = opts?.sessionContext === true
-    if (active !== null && sessionCwd === undefined && !fromSession) return active
-    // v0.6.5 库根来源守卫：会话里解析不到真实工作区根时，本库根只能是"进程 cwd 推导"的不可信来源
-    // （v0.6.3 的库根跑偏正是这样发生的）→ 拒绝写入，但保留读取/注入（fail-open 不打断会话）。
-    const unresolvedSession =
-      fromSession && pinnedWorkspace === null && config.scope === 'workspace' && (sessionCwd ?? '').trim() === ''
-    const guardReason = unresolvedSession
-      ? '当前会话未提供真实工作区根（session.header.cwd 缺失），本库根由进程 cwd 推导、来源不可信'
-      : null
-    // 已绑定会话库且本次无法解析工作区 → 沿用现有库并加守卫，绝不按进程 cwd 切库
-    if (guardReason !== null && active !== null) {
-      active.store.setWriteGuard(guardReason)
+  const ensureStore = (sessionCwd?: string): { store: MemoryStore; engine: DigestEngine } => {
+    if (active !== null) {
+      if (sessionCwd !== undefined) active.store.setSessionWorkspace(sessionCwd)
       return active
     }
-    const workspaceRoot = pinnedWorkspace ?? sessionCwd ?? process.cwd()
-    const root = resolveRoot(workspaceRoot, config.storageDir, config.scope)
-    if (active !== null && active.root === root) {
-      if (guardReason !== null) active.store.setWriteGuard(guardReason)
-      return active
-    }
-    const cached = storeCache.get(root)
-    if (cached !== undefined) {
-      if (guardReason !== null) cached.store.setWriteGuard(guardReason)
-      active = { store: cached.store, engine: cached.engine, root }
-      return active
-    }
-    const store = new MemoryStore(workspaceRoot, config)
-    if (guardReason !== null) store.setWriteGuard(guardReason)
+    const store = new MemoryStore(config)
+    if (sessionCwd !== undefined) store.setSessionWorkspace(sessionCwd)
     const engine = new DigestEngine(store)
-    storeCache.set(root, { store, engine })
-    active = { store, engine, root }
+    active = { store, engine }
     void store
       .init()
       .then(async () => {
@@ -297,29 +256,22 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     return active
   }
 
-  // v0.6.4：启动绑定仅限显式钉死（workspaceDir）或 user 全局库（homedir 基准稳定）；
-  // workspace 自动解析推迟到首个真实会话边（agent/created / pre-step 按会话 cwd 绑定），
-  // 避免在 web 进程中按 process.cwd() 预建一个"跑偏"的空库（曾出现在 DSH 服务 cwd，即本次 bug 的表现）。
-  if (pinnedWorkspace !== null || config.scope === 'user') ensureStore()
+  // v0.12.0：库根与进程 cwd / 会话工作区都无关（恒为 ~/.memory），所以 apply 期就可以安全建库；
+  // 会话边只刷新 `store.sessionWorkspaceRoot`（seed 读哪个仓库），不再切库。
+  ensureStore()
 
-  // ------------------------------------------------------------ 只读 WebUI 面板挂载（v0.5：设置页 live 可开关）
+  // ------------------------------------------------------------ 只读 WebUI 面板挂载（v0.11.2：恒注册）
+  //
+  // v0.5–v0.11.1 面板由 `config.webui.enabled` 实时开关（关 = 摘除 /dev-memory 路由）。
+  // v0.11.2 起**去掉这个开关**：会话视图右栏就是面板本身，"面板可以不存在"不再是一个有意义的状态——
+  // 关掉开关只会让右栏永远 404。现在只要宿主有 webServer 就注册；没有（headless）静默跳过。
+  // `config.webui.enabled` 字段为向后兼容保留，但**不再生效**（见 config.ts 注释）。
 
-  /** 按当前开关状态挂载/摘除面板：关 → 摘除；开且未挂载 → 注册（headless 无 webServer 保持 null）。 */
+  /** 幂等挂载只读面板路由（headless 无 webServer 时 registerWebPanel 返回 null）。 */
   const ensurePanel = (): void => {
-    if (config.webui.enabled !== true) {
-      if (panelDispose !== null) {
-        try {
-          panelDispose()
-        } catch {
-          /* 卸载失败静默 */
-        }
-        panelDispose = null
-      }
-      return
-    }
     if (panelDispose !== null) return
     try {
-      panelDispose = registerWebPanel(ctx, () => ensureStore().store, config)
+      panelDispose = registerWebPanel(ctx, () => ensureStore().store)
     } catch (error) {
       warn(`[dev-memory] WebUI 面板注册失败（已跳过）: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -386,7 +338,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       // created 先到、session-start 后到：只补记真实 source（这是核对 DSH 事件语义的现场证据）
       // v0.8.0（F1）：正常生命周期探测记 info 级，不再冒充"不符合预期"污染诊断计数
       try {
-        const { store } = ensureStore(sessionCwdOf(agent), { sessionContext: true })
+        const { store } = ensureStore(sessionCwdOf(agent))
         void store.diag
           .record({
             level: 'info',
@@ -408,7 +360,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       // v0.10.3：llm 服务挂在 agent 作用域——先按 agent 解析，再退回根 ctx
       latestLlmService = resolveLlmService(agent) ?? resolveLlmService(ctx) ?? latestLlmService
       // 1) 按会话真实工作区绑定库根（subagent 通常同工作区 → 命中 storeCache 实例，开销可忽略）
-      const { store, engine } = ensureStore(sessionCwdOf(agent), { sessionContext: true })
+      const { store, engine } = ensureStore(sessionCwdOf(agent))
       // 1.5) v0.6.5：冷启动 seed（**默认关**）。开启后库为空即自动生成项目骨架，
       //      复刻 Hindsight 的"零配置开箱即有记忆"；默认关是因为我们坚持"写库是显式动作"
       //      （由 skill 引导模型在空库时调用 devmemory_seed）。fail-open，写不了只记诊断。
@@ -557,7 +509,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     let stepStore: MemoryStore | null = null
     try {
       // v0.6.4：按 payload.agent 的真实工作区绑定（多工作区并存、或插件热重载后首个步骤，都能落到正确库根）
-      stepStore = ensureStore(sessionCwdOf(stepAgent), { sessionContext: true }).store
+      stepStore = ensureStore(sessionCwdOf(stepAgent)).store
       recordMessages(payload, sessionBuffer, stepStore)
     } catch {
       /* 流水记录失败不影响步骤 */
@@ -606,7 +558,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   ctx.on('agent/turn-stopping', async (payload: unknown) => {
     // v0.6.4：turn-stopping 的 payload 同样注入 agent → 按会话真实工作区绑定，digest/提交落到正确库
     const turnAgent = isObject(payload) ? payload.agent : undefined
-    const { store, engine } = ensureStore(sessionCwdOf(turnAgent), { sessionContext: true })
+    const { store, engine } = ensureStore(sessionCwdOf(turnAgent))
     try {
       const summaries = await engine.maybeDigest({ key: 'root', messages: sessionBuffer })
       if (summaries !== null && summaries.length > 0) {
@@ -674,7 +626,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
    */
   const storeForCall = (exec?: unknown) => {
     const agent = isObject(exec) ? (exec as Record<string, unknown>).agent : undefined
-    return isObject(agent) ? ensureStore(sessionCwdOf(agent), { sessionContext: true }) : ensureStore()
+    return isObject(agent) ? ensureStore(sessionCwdOf(agent)) : ensureStore()
   }
 
   for (const tool of createTools(

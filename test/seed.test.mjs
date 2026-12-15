@@ -84,8 +84,9 @@ test('seed: 采集缺失信号时返回 null 且不抛（fail-open）', async ()
 
 test('seed: seedLibrary 生成 L2 骨架 + 候选 L3（不写 L3），且幂等', async () => {
   const ws = await makeFixture()
-  const store = new MemoryStore(ws, mergeConfig({ storageDir: '.memory', vcs: { enabled: false } }))
+  const store = new MemoryStore(mergeConfig({ storageDir: '.memory', vcs: { enabled: false } }), { baseDir: ws })
   try {
+    store.setSessionWorkspace(ws)
     await store.init()
     const before = await store.status()
     assert.equal(before.availability, 'empty', '库应为空（三态中的 empty）')
@@ -127,8 +128,9 @@ test('seed: seedLibrary 生成 L2 骨架 + 候选 L3（不写 L3），且幂等'
 
 test('seed: seed.enabled=false 时拒绝执行（业务错误）', async () => {
   const ws = await makeFixture()
-  const store = new MemoryStore(ws, mergeConfig({ storageDir: '.memory', vcs: { enabled: false }, seed: { enabled: false } }))
+  const store = new MemoryStore(mergeConfig({ storageDir: '.memory', vcs: { enabled: false }, seed: { enabled: false } }), { baseDir: ws })
   try {
+    store.setSessionWorkspace(ws)
     await store.init()
     await assert.rejects(() => seedLibrary(store, store.config), /已禁用/)
   } finally {
@@ -159,7 +161,8 @@ test('seed: 真实 git 仓库读取提交历史', { skip: !GIT_OK && '本机无 
     git(['add', '.'])
     git(['commit', '-m', 'fix: 第二条提交'])
 
-    const store = new MemoryStore(ws, mergeConfig({ storageDir: '.memory', vcs: { enabled: false } }))
+    const store = new MemoryStore(mergeConfig({ storageDir: '.memory', vcs: { enabled: false } }), { baseDir: ws })
+    store.setSessionWorkspace(ws)
     await store.init()
     const result = await seedLibrary(store, store.config)
     assert.ok(result.signals.commits >= 2, '应读到至少 2 条提交: ' + JSON.stringify(result.signals))

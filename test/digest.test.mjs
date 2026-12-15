@@ -11,7 +11,7 @@ async function withStore(fn) {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-digest-'))
   try {
     const config = { ...DEFAULT_CONFIG }
-    const store = new MemoryStore(ws, config)
+    const store = new MemoryStore(config, { baseDir: ws })
     await store.init()
     await fn(store, ws)
   } finally {
@@ -66,7 +66,7 @@ test('digest: maxPromote 上限生效（专用配置）', async () => {
     const config = structuredClone(DEFAULT_CONFIG)
     config.digest.maxPromote = 1
     config.digest.maxMessages = 1000
-    const store = new MemoryStore(ws, config)
+    const store = new MemoryStore(config, { baseDir: ws })
     await store.init()
     const engine = new DigestEngine(store)
     await engine.maybeDigest({
@@ -89,7 +89,7 @@ test('digest: maxPromote 上限生效（专用配置）', async () => {
 test('digest: fail-open —— remember 抛错时不 rethrow 且记 pending', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-digest3-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     // 用一个覆写 remember 抛错的子类
     const BrokenStore = class extends MemoryStore {
@@ -97,7 +97,7 @@ test('digest: fail-open —— remember 抛错时不 rethrow 且记 pending', as
         throw new Error('磁盘爆炸')
       }
     }
-    const broken = new BrokenStore(ws, DEFAULT_CONFIG)
+    const broken = new BrokenStore(DEFAULT_CONFIG, { baseDir: ws })
     await broken.init()
     const engine = new DigestEngine(broken)
     const result = await engine.maybeDigest({
@@ -124,7 +124,7 @@ test('digest: 未触发（消息少且非收尾）时返回 null', async () => {
 test('digest: runPending 在 pending 状态下补做并重置', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-digest4-'))
   try {
-    const store = new MemoryStore(ws, DEFAULT_CONFIG)
+    const store = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
     await store.init()
     const engine = new DigestEngine(store)
     // 伪造 pending 状态

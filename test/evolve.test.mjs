@@ -30,7 +30,7 @@ function looseConfig(overrides = {}) {
 
 async function makeStore(config = looseConfig()) {
   const root = await mkdtemp(join(tmpdir(), 'evolve-'))
-  const store = new MemoryStore(root, config)
+  const store = new MemoryStore(config, { baseDir: root })
   await store.init()
   return { root, store }
 }

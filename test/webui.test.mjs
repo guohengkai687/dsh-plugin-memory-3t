@@ -78,20 +78,10 @@ test('webui: findWebServer 三种形态', () => {
   assert.equal(findWebServer({ get: () => ({ nope: true }) }), null)
 })
 
-test('webui: registerWebPanel 静默跳过（无 webServer/开关关）或注册 prefix 路由并返回卸载函数', () => {
+test('webui: registerWebPanel 无 webServer 静默跳过；有 webServer 恒注册（v0.11.2 去掉开关）', () => {
   const store = {}
   // 无 webServer → null（不再注册）
-  assert.equal(registerWebPanel({}, store, DEFAULT_CONFIG), null)
-  // 开关关（v0.5）→ null，且不触碰 server
-  let touched = false
-  const offServer = {
-    register() {
-      touched = true
-      return () => {}
-    },
-  }
-  assert.equal(registerWebPanel({ get: () => offServer }, store, { ...DEFAULT_CONFIG, webui: { enabled: false } }), null)
-  assert.equal(touched, false, 'webui.enabled=false 时不得注册路由')
+  assert.equal(registerWebPanel({}, store), null)
 
   const registered = []
   const disposed = []
@@ -101,7 +91,8 @@ test('webui: registerWebPanel 静默跳过（无 webServer/开关关）或注册
       return () => disposed.push(route.path)
     },
   }
-  const dispose = registerWebPanel({ get: () => fakeServer }, store, DEFAULT_CONFIG)
+  // v0.11.2：不再接受 config——旧 profile 里残留 webui.enabled=false 也不会挡住注册
+  const dispose = registerWebPanel({ get: () => fakeServer }, store)
   assert.equal(typeof dispose, 'function')
   assert.equal(registered.length, 1)
   assert.equal(registered[0].kind, 'prefix')
@@ -115,25 +106,26 @@ test('webui: registerWebPanel 静默跳过（无 webServer/开关关）或注册
 test('webui: 路由分派（status / search 只读 / 404 / 405）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-webui-'))
   try {
-    const store = new MemoryStore(ws, { ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } })
+    const store = new MemoryStore({ ...DEFAULT_CONFIG, vcs: { ...DEFAULT_CONFIG.vcs, enabled: false } }, { baseDir: ws })
     await store.init()
     const entry = await store.remember({ kind: 'entity', content: '项目 alpha 使用 TypeScript', tags: ['项目'] })
 
     // 首页
     const home = makeRes()
-    await handleWebRequest({ url: '/dev-memory/', method: 'GET' }, home, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/', method: 'GET' }, home, store)
     assert.equal(home._status, 200)
     assert.match(home._headers['content-type'], /text\/html/)
     assert.ok(home.body().includes('dev-memory 记忆面板'))
 
     // status：JSON + scope + 诊断计数（v0.4）
     const st = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/status', method: 'GET' }, st, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/status', method: 'GET' }, st, store)
     assert.equal(st._status, 200)
     assert.match(st._headers['content-type'], /application\/json/)
     const status = JSON.parse(st.body())
     assert.equal(status.ready, true)
-    assert.equal(status.scope, 'workspace')
+    // v0.12.0：单库，status 不再带 scope
+    assert.equal(status.scope, undefined)
     assert.equal(status.counts.l3, 1)
     assert.equal(status.diag.enabled, true)
     assert.ok(typeof status.diag.total === 'number')
@@ -141,7 +133,7 @@ test('webui: 路由分派（status / search 只读 / 404 / 405）', async () => 
     // diag（v0.4）：只读汇总，先种一条事件再查
     await store.diag.record({ level: 'unexpected', origin: 'vcs', message: 'git 降级（测试）' })
     const dg = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/diag', method: 'GET' }, dg, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/diag', method: 'GET' }, dg, store)
     assert.equal(dg._status, 200)
     const diag = JSON.parse(dg.body())
     assert.equal(diag.summary.total, 1)
@@ -150,7 +142,7 @@ test('webui: 路由分派（status / search 只读 / 404 / 405）', async () => 
 
     // 405：诊断端点拒绝写方法（只读）
     const dgPost = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/diag', method: 'POST' }, dgPost, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/diag', method: 'POST' }, dgPost, store)
     assert.equal(dgPost._status, 405)
 
     // search：命中 l3 且 touch:false（只读，不提升 salience/accesses）
@@ -159,7 +151,6 @@ test('webui: 路由分派（status / search 只读 / 404 / 405）', async () => 
       { url: '/dev-memory/api/search?q=' + encodeURIComponent('TypeScript 项目'), method: 'GET' },
       sr,
       store,
-      DEFAULT_CONFIG,
     )
     assert.equal(sr._status, 200)
     const search = JSON.parse(sr.body())
@@ -174,24 +165,23 @@ test('webui: 路由分派（status / search 只读 / 404 / 405）', async () => 
       { url: '/dev-memory/api/search?q=' + encodeURIComponent('TypeScript') + '&layers=l1,l2', method: 'GET' },
       sr2,
       store,
-      DEFAULT_CONFIG,
     )
     const search2 = JSON.parse(sr2.body())
     assert.equal(search2.hits.l3.length, 0)
 
     // search：空 q → 400
     const bad = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/search?q=', method: 'GET' }, bad, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/search?q=', method: 'GET' }, bad, store)
     assert.equal(bad._status, 400)
 
     // 405：写方法拒绝
     const post = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/status', method: 'POST' }, post, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/status', method: 'POST' }, post, store)
     assert.equal(post._status, 405)
 
     // 404：未知路由
     const nf = makeRes()
-    await handleWebRequest({ url: '/dev-memory/api/nope', method: 'GET' }, nf, store, DEFAULT_CONFIG)
+    await handleWebRequest({ url: '/dev-memory/api/nope', method: 'GET' }, nf, store)
     assert.equal(nf._status, 404)
 
     // 搜索不产生 git 待提交（只读保证）

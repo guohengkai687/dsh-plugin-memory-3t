@@ -1,37 +1,107 @@
 /**
- * 「记忆管理」设置页文案（zh/en）。
- * 键与 ui-settings 插件的 locale.register 约定一致（普通字符串字典）。
+ * 会话视图「记忆」文案（zh/en）。
+ * 键与宿主 locale.register 约定一致（普通字符串字典）。
+ *
+ * v0.11.0：设置页（settings.section）→ 会话视图（conversation.view），
+ * 新增左栏（参数）/ 右栏（面板：状态、诊断、检索）文案；旧页的 nav/openPanel/openPanelHint 移除。
  */
 
 export type LocaleKey =
-  | 'nav'
-  | 'openPanel'
-  | 'openPanelHint'
-  | 'groupWebui'
-  | 'webuiEnabled'
-  | 'webuiEnabledHint'
+  // ---- 视图外壳 ----
+  | 'viewTitle'
+  | 'settingsTitle'
+  | 'settingsSubtitle'
+  // ---- 左栏：预设与高级折叠（v0.11.1） ----
+  | 'presetTitle'
+  | 'presetNote'
+  | 'presetRecommended'
+  | 'presetRecommendedHint'
+  | 'presetLean'
+  | 'presetLeanHint'
+  | 'presetFull'
+  | 'presetFullHint'
+  | 'advancedShow'
+  | 'advancedHide'
+  | 'recommendOn'
+  | 'recommendCore'
+  | 'recommendL3Off'
+  | 'recommendEmbeddingOff'
+  // ---- 右栏：面板外壳 ----
+  | 'panelTitle'
+  | 'panelSubtitle'
+  | 'openExternal'
+  | 'refresh'
+  | 'readonlyBadge'
+  | 'loadFailed'
+  | 'panelRouteMissing'
+  | 'renderFailed'
+  // ---- 右栏：库状态 ----
+  | 'statusTitle'
+  | 'statusUnavailable'
+  | 'labelRoot'
+  | 'labelLastDigest'
+  | 'labelVcs'
+  | 'labelSearchMode'
+  // ---- 右栏：分层占比（v0.11.2） ----
+  | 'layerTitle'
+  | 'layerTotal'
+  | 'layerEmpty'
+  | 'ready'
+  | 'notReady'
+  | 'availabilityEmpty'
+  | 'availabilityUnavailable'
+  | 'indexStaleHint'
+  | 'vcsDisabled'
+  | 'vcsDegraded'
+  | 'vcsOn'
+  | 'embeddingOff'
+  | 'embeddingFused'
+  | 'embeddingDegraded'
+  // ---- 右栏：诊断 ----
+  | 'diagTitle'
+  | 'diagDisabled'
+  | 'diagTotal'
+  | 'diagError'
+  | 'diagUnexpected'
+  | 'diagInfo'
+  | 'diagEmpty'
+  // ---- 右栏：检索 ----
+  | 'searchTitle'
+  | 'searchPlaceholder'
+  | 'searchButton'
+  | 'searching'
+  | 'searchEmptyQuery'
+  | 'searchNoHits'
+  | 'searchFailed'
+  | 'layerL1'
+  | 'layerL2'
+  | 'layerL3'
+  // ---- 左栏：表单分组 ----
   | 'groupDiag'
+  | 'groupNudge'
+  | 'groupVcs'
+  | 'groupEmbedding'
+  | 'groupDigestRecall'
+  | 'groupSeed'
+  | 'groupBudgets'
+  // ---- 左栏：表单字段 ----
   | 'diagEnabled'
   | 'diagEnabledHint'
   | 'diagMaxEvents'
   | 'diagMaxEventsHint'
-  | 'groupNudge'
   | 'nudgeEnabled'
   | 'nudgeEnabledHint'
-  | 'groupVcs'
   | 'vcsEnabled'
   | 'vcsEnabledHint'
   | 'vcsAutoCommit'
   | 'vcsAutoCommitHint'
   | 'vcsDebounceMs'
   | 'vcsBatch'
-  | 'groupEmbedding'
   | 'embeddingEnabled'
   | 'embeddingEnabledHint'
   | 'embeddingEndpoint'
   | 'embeddingModel'
   | 'embeddingTimeoutMs'
-  | 'groupDigestRecall'
   | 'digestMaxMessages'
   | 'recallMinSalience'
   | 'l3Inject'
@@ -39,8 +109,6 @@ export type LocaleKey =
   | 'l3InjectOff'
   | 'l3InjectSalience'
   | 'l3InjectQuery'
-  | 'groupBudgets'
-  | 'groupSeed'
   | 'seedEnabled'
   | 'seedEnabledHint'
   | 'seedAuto'
@@ -61,6 +129,7 @@ export type LocaleKey =
   | 'toolsProfileHint'
   | 'toolsProfileCore'
   | 'toolsProfileFull'
+  // ---- 左栏：表单状态 ----
   | 'restartNote'
   | 'save'
   | 'saving'
@@ -76,12 +145,75 @@ export type LocaleKey =
 export type LocaleDict = Record<LocaleKey, string>
 
 export const zh: LocaleDict = {
-  nav: '记忆管理',
-  openPanel: '打开记忆面板',
-  openPanelHint: '状态、检索、诊断汇总在只读面板 /dev-memory/ 中查看（新标签页打开）。',
-  groupWebui: 'WebUI 只读面板',
-  webuiEnabled: '启用面板',
-  webuiEnabledHint: '关闭后摘除 /dev-memory 路由（实时生效）。',
+  viewTitle: '记忆',
+  settingsTitle: '记忆插件参数',
+  settingsSubtitle: '默认只显示 7 个常用开关，数值类参数都收在「高级设置」里；不确定怎么设就点预设「推荐」，再点保存。',
+
+  presetTitle: '快速预设',
+  presetNote: '预设只是把推荐值填进表单，点「保存」才写进 profile；预设没列出的参数保持你当前的值。',
+  presetRecommended: '推荐（日常）',
+  presetRecommendedHint: '项目默认值：面板 + 诊断 + git 回溯开，向量检索关，工具精简，L3 不注入，预算 600/1200/800/2000。',
+  presetLean: '省 token',
+  presetLeanHint: '工具精简、注入预算收紧（400/800/400/1200）、L3 不注入、digest 更晚触发——上下文紧张时用。',
+  presetFull: '功能全开',
+  presetFullHint: '12 个独立工具 + L3 按 salience 注入 + 空库自动 seed，预算放宽到 800/1600/1000/3000。',
+  advancedShow: '高级设置',
+  advancedHide: '收起高级设置',
+  recommendOn: '推荐：开启',
+  recommendCore: '推荐：精简',
+  recommendL3Off: '推荐：不注入',
+  recommendEmbeddingOff: '推荐：关闭',
+
+  panelTitle: '记忆库',
+  panelSubtitle: '只读视图：库状态、诊断记录与跨层检索（L1 流水 / L2 笔记 / L3 事实）。',
+  openExternal: '新标签页打开',
+  refresh: '刷新',
+  readonlyBadge: '只读',
+  loadFailed: '面板加载失败：',
+  panelRouteMissing:
+    '面板路由未注册（HTTP 404）：当前宿主没有 webServer 服务（headless 启动时属正常），或插件版本过旧。',
+  renderFailed: '这一栏渲染出错（另一栏仍可用）：',
+
+  statusTitle: '库状态',
+  statusUnavailable: '库状态不可用：确认宿主确实提供 /dev-memory 路由（重启插件后重试）。',
+  labelRoot: '库根',
+  labelLastDigest: '最近 digest',
+  labelVcs: '版本回溯',
+  labelSearchMode: '检索',
+  layerTitle: '记忆分层',
+  layerTotal: '合计',
+  layerEmpty: '库为空：还没有任何记忆条目。',
+  ready: '就绪',
+  notReady: '未就绪',
+  availabilityEmpty: '空库',
+  availabilityUnavailable: '不可用',
+  indexStaleHint: '索引快照与库内文档数不一致——下一次检索或状态读取会自动重建。',
+  vcsDisabled: '未启用',
+  vcsDegraded: '降级',
+  vcsOn: 'VCS on',
+  embeddingOff: 'BM25',
+  embeddingFused: '向量 + BM25',
+  embeddingDegraded: '向量降级 BM25',
+
+  diagTitle: '诊断记录',
+  diagDisabled: '诊断记录已禁用（diag.enabled=false）。',
+  diagTotal: '累计事件',
+  diagError: 'error（异常）',
+  diagUnexpected: 'unexpected（不符预期）',
+  diagInfo: 'info（正常探测）',
+  diagEmpty: '暂无异常记录（记录会随使用自动积累）。',
+
+  searchTitle: '检索记忆',
+  searchPlaceholder: '检索记忆：跨 L1 流水 / L2 笔记 / L3 事实',
+  searchButton: '检索',
+  searching: '检索中…',
+  searchEmptyQuery: '输入关键词后检索。',
+  searchNoHits: '无命中（记忆库中没有相关内容）。',
+  searchFailed: '检索失败：',
+  layerL1: 'L1 流水',
+  layerL2: 'L2 笔记',
+  layerL3: 'L3 事实',
+
   groupDiag: '诊断与异常记录',
   diagEnabled: '启用诊断记录',
   diagEnabledHint: '记录调用异常与不符合预期的行为到 <库>/diag/events.jsonl（实时生效）。',
@@ -134,7 +266,7 @@ export const zh: LocaleDict = {
   toolsProfileHint: 'core = 5 个高频工具 + 1 个 action 式 admin（省约 1.2k tokens/次调用）；full = v0.6 的 12 个独立工具。改动需重启插件生效。',
   toolsProfileCore: '精简（推荐）',
   toolsProfileFull: '完整（12 工具）',
-  restartNote: '工作区根 / 库粒度（scope / workspaceDir / storageDir）在设置页暂不提供修改，属启动期绑定，需编辑配置文件后重启。',
+  restartNote: '库位置（storageDir）属启动期绑定，需编辑配置文件后重启；其余参数保存即生效。现在是单库：全部工作区共用一份记忆。',
   save: '保存',
   saving: '保存中…',
   discard: '丢弃',
@@ -144,16 +276,80 @@ export const zh: LocaleDict = {
   saveFailed: '保存失败，请重试',
   readOnly: '当前设置文档只读（进程内 memory 模式），请重启后再改。',
   loading: '加载中…',
-  unavailable: '设置表单不可用：宿主未挂载本插件条目，或当前 profile 没有设置服务。',
+  unavailable: '表单不可用：宿主未挂载本插件条目，或当前 profile 没有设置服务。',
 }
 
 export const en: LocaleDict = {
-  nav: 'Memory',
-  openPanel: 'Open memory panel',
-  openPanelHint: 'Status, search, and diagnostics live in the read-only panel /dev-memory (opens in a new tab).',
-  groupWebui: 'WebUI read-only panel',
-  webuiEnabled: 'Enable panel',
-  webuiEnabledHint: 'Disabling unmounts the /dev-memory route (applies live).',
+  viewTitle: 'Memory',
+  settingsTitle: 'Memory plugin settings',
+  settingsSubtitle:
+    'Only the 7 common switches show by default; numeric knobs live under Advanced. If unsure, pick the “Recommended” preset and save.',
+
+  presetTitle: 'Presets',
+  presetNote: 'A preset only fills the form with recommended values — Save writes them. Parameters it does not list keep your current value.',
+  presetRecommended: 'Recommended',
+  presetRecommendedHint: 'Project defaults: panel + diagnostics + git on, vectors off, core tool surface, no L3 injection, budgets 600/1200/800/2000.',
+  presetLean: 'Lean tokens',
+  presetLeanHint: 'Core tools, tighter budgets (400/800/400/1200), no L3 injection, digest later — for tight context windows.',
+  presetFull: 'Everything on',
+  presetFullHint: '12 separate tools + L3 by salience + auto-seed on an empty library; budgets raised to 800/1600/1000/3000.',
+  advancedShow: 'Advanced settings',
+  advancedHide: 'Hide advanced settings',
+  recommendOn: 'Recommended: on',
+  recommendCore: 'Recommended: core',
+  recommendL3Off: 'Recommended: off',
+  recommendEmbeddingOff: 'Recommended: off',
+
+  panelTitle: 'Memory library',
+  panelSubtitle: 'Read-only: library status, diagnostics, and cross-layer search (L1 stream / L2 notes / L3 facts).',
+  openExternal: 'Open in new tab',
+  refresh: 'Refresh',
+  readonlyBadge: 'Read-only',
+  loadFailed: 'Panel failed to load: ',
+  panelRouteMissing:
+    'Panel route is not registered (HTTP 404): this Host has no webServer service (normal for a headless launch), or the plugin version is stale.',
+  renderFailed: 'This column failed to render (the other one still works): ',
+
+  statusTitle: 'Library status',
+  statusUnavailable: 'Library status unavailable: make sure the Host serves the /dev-memory route, then reload the plugin and retry.',
+  labelRoot: 'Library root',
+  labelLastDigest: 'Last digest',
+  labelVcs: 'Versioning',
+  labelSearchMode: 'Search',
+  layerTitle: 'Memory layers',
+  layerTotal: 'Total',
+  layerEmpty: 'Library is empty: no entries yet.',
+  ready: 'Ready',
+  notReady: 'Not ready',
+  availabilityEmpty: 'Empty',
+  availabilityUnavailable: 'Unavailable',
+  indexStaleHint: 'The index snapshot does not match the library — the next status read or search rebuilds it.',
+  vcsDisabled: 'Disabled',
+  vcsDegraded: 'Degraded',
+  vcsOn: 'VCS on',
+  embeddingOff: 'BM25',
+  embeddingFused: 'Vector + BM25',
+  embeddingDegraded: 'Vector degraded to BM25',
+
+  diagTitle: 'Diagnostics',
+  diagDisabled: 'Diagnostics are disabled (diag.enabled=false).',
+  diagTotal: 'Total events',
+  diagError: 'error (failures)',
+  diagUnexpected: 'unexpected',
+  diagInfo: 'info (probes)',
+  diagEmpty: 'No abnormal records yet (they accumulate as you use the plugin).',
+
+  searchTitle: 'Search memory',
+  searchPlaceholder: 'Search memory across L1 stream / L2 notes / L3 facts',
+  searchButton: 'Search',
+  searching: 'Searching…',
+  searchEmptyQuery: 'Type a keyword first.',
+  searchNoHits: 'No hits (nothing relevant in the library).',
+  searchFailed: 'Search failed: ',
+  layerL1: 'L1 stream',
+  layerL2: 'L2 notes',
+  layerL3: 'L3 facts',
+
   groupDiag: 'Diagnostics',
   diagEnabled: 'Enable diagnostics',
   diagEnabledHint: 'Record invocation errors and unexpected behavior to <library>/diag/events.jsonl (live).',
@@ -208,7 +404,8 @@ export const en: LocaleDict = {
   toolsProfileHint: 'core = 5 hot tools + one action-style admin (saves ~1.2k tokens per call); full = the 12 separate tools. Restart the plugin to apply.',
   toolsProfileCore: 'Core (recommended)',
   toolsProfileFull: 'Full (12 tools)',
-  restartNote: 'Library root / scope (workspaceDir / scope / storageDir) are boot-time bindings; edit the config file and restart.',
+  restartNote:
+    'Library location (storageDir) is a boot-time binding — edit the config file and restart. Other settings apply on save. One library is shared by every workspace.',
   save: 'Save',
   saving: 'Saving…',
   discard: 'Discard',
@@ -218,5 +415,5 @@ export const en: LocaleDict = {
   saveFailed: 'Save failed, retry',
   readOnly: 'Settings document is read-only (in-process memory mode); restart to edit.',
   loading: 'Loading…',
-  unavailable: 'Settings form unavailable: the Host does not mount this plugin entry, or this profile has no settings service.',
+  unavailable: 'Form unavailable: the Host does not mount this plugin entry, or this profile has no settings service.',
 }

@@ -54,7 +54,7 @@ dsh plugin --profile <profile> add dsh-plugin-memory-3t
 
 | 工具（core 面） | 作用 |
 |---|---|
-| `devmemory_status` | 层统计 / 索引状态 / 最近 digest / git 版本状态 / 向量检索状态 / 诊断计数 / scope（诊断自检） |
+| `devmemory_status` | 层统计 / 索引状态 / 最近 digest / git 版本状态 / 向量检索状态 / 诊断计数（诊断自检） |
 | `devmemory_recall` | 跨层查询（唯一读入口，按层分组返回命中） |
 | `devmemory_remember` | 写 L3 条目（kind: preference/decision/entity/context） |
 | `devmemory_note` | 写/追加 L2 笔记（防路径逃逸） |
@@ -90,9 +90,8 @@ dsh plugin --profile <profile> add dsh-plugin-memory-3t
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `storageDir` | `.memory` | 记忆库根：相对路径基于基准目录解析（workspace=工作区根 / user=用户主目录）；绝对路径原样 |
-| `scope` | `workspace` | 记忆库粒度（v0.3）：`workspace`（每工作区一库，默认）/ `user`（全局一库，跨工作区共享，默认 `~/.memory`；user 粒度绝不改写工作区 `.gitignore`） |
-| `workspaceDir` | 空 | 工作区根覆盖（v0.3.1）：置为非空路径时 workspace 粒度固定以该目录为基准解析 `storageDir`（忽略会话工作区，用于显式钉死库位）；空 = 自动按会话真实工作区根解析 |
+| `storageDir` | `.memory` | **唯一**记忆库根（v0.12.0 单库）：相对路径基于**用户主目录**解析（默认 `~/.memory`），绝对路径原样 |
+| ~~`scope`~~ / ~~`workspaceDir`~~ | — | **v0.12.0 已移除**：不再按工作区分区（每工作区一库）。旧 profile 里的这两个键会被忽略、不报错 |
 | `maxBootTokens` | 600 | 状态块（原 boot 块）注入预算 |
 | `maxRuntimeTokens` | 1200 | L1 回放预算 |
 | `maxSpaceTokens` | 800 | L3 top-k 预算 |
@@ -123,7 +122,7 @@ dsh plugin --profile <profile> add dsh-plugin-memory-3t
 | `vcs.gitDir` | 未设 | 分离 git 目录（`--separate-git-dir`）：绝对路径原样，相对路径基于记忆库根解析；默认未设 = 嵌套 `<库>/.git` |
 | `diag.enabled` | true | 诊断与异常记录开关（v0.4）：记录调用异常与不符合预期的行为到 `<库>/diag/events.jsonl` |
 | `diag.maxEvents` | 2000 | 诊断事件保留上限（0 = 不限）；超过 2 倍上限自动压缩，只保留最新 maxEvents 条 |
-| `webui.enabled` | true | 只读 WebUI 面板开关（v0.5）：false 时摘除 `/dev-memory` 路由（设置页可实时切换） |
+| `webui.enabled` | true | ⚠️ **保留字段，v0.11.2 起不再生效**：面板恒注册（会话视图右栏就是它，只要宿主有 webServer 就挂 `/dev-memory` 路由）。旧 profile 里的 `false` 不再摘路由 |
 | `seed.enabled` | true | 冷启动 seed 开关（v0.6.5）：true 时允许 `devmemory_seed`（只读仓库 + 写一篇 L2 骨架） |
 | `seed.auto` | false | 会话启动时若库为空则自动 seed 一次（v0.6.5）：置 true 即复刻 Hindsight 的"零配置开箱"；默认关 = 写库是显式动作，由 skill 引导模型按需调用 |
 | `seed.gitCommits` | 30 | seed 读取最近多少条 git 提交（0 = 不读 git） |
@@ -203,38 +202,60 @@ http://127.0.0.1:<gui端口>/dev-memory/api/diag     # 诊断汇总 JSON（v0.4�
 - **纯只读**：没有任何写端点；页面检索走 `touch:false`，不提升 L3 活跃度、不改写文件、不产生 git 待提交。
 - headless 会话（无 webServer）自动静默跳过，不影响主链路；面板注册失败也只是少一个入口，永远 fail-open。
 - 面板用途：不启新会话也能自查记忆库（状态速览 + 跨层检索）。
-- **入口（v0.5）**：GUI 本身没有全局导航链接到 `/dev-memory`（v0.3 已知限制），v0.5 起从 **DSH 设置 →「记忆管理」** 页的「打开记忆面板」按钮直达，也可直接在地址栏输入 URL。`webui.enabled=false` 会摘除路由（设置页实时生效）。
+- **入口（v0.11）**：不再需要跳新标签页——**会话视图「记忆」（`conversation.view`）右栏内嵌了同一个只读面板**（库状态 / 记忆分层 / 诊断 / 检索），可直接在 GUI 里用；`/dev-memory/` 独立页面保留为兜底（视图右上「新标签页打开」）。
+- **恒存在（v0.11.2）**：删除了「启用面板」开关——右栏就是面板，"面板可以不存在"不是可选状态。宿主有 webServer 就注册路由；headless 无 webServer 时右栏给出「路由未注册」的说明（这是环境限制，不是配置项）。
 
-## 设置页「记忆管理」（v0.5 起；v0.7.1 迁移到 DSH 0.1.7 设置模型）
+## 会话视图「记忆」（v0.11.0 起；参数面自 v0.5 设置页迁入）
+
+会话头部 View 标签栏新增一页 **「记忆」**（`conversation.view`，entry id `dev-memory`，order 45 = 排在 stats 之后），左右分栏：
+
+- **左栏 = 参数设置**（**v0.11.1 起精简**）：默认只露 **常用 6 项**——启用诊断记录 / 启用 git 回溯 / 自动提交 / 工具暴露面 / L3 长期事实注入 / 启用向量检索，每项带「推荐：开启 / 精简 / 不注入 / 关闭」结论徽标；其余 17 个数值调参与低频开关收进「高级设置」默认折叠（同一个表单、同一份草稿、同一个保存按钮）。顶部另有**三档快速预设**：推荐（日常）/ 省 token / 功能全开——只把推荐值填进草稿，仍需点「保存」才写 profile，预设没列出的参数保持当前值。staged 编辑 → 保存写 profile 条目，仍是插件参数的**唯一编辑面**。宽屏固定 380px 独立滚动，≤900px 上下堆叠。（v0.11.2 删除了「启用面板」——面板恒存在。）
+- **右栏 = 记忆面板**（只读）：库状态（库根 / 粒度 / 最近 digest / git 回溯 / 检索模式 + 空库·不可用徽标）、**记忆分层（v0.11.2）**（比例条 + 三层图例：L1 流水 / L2 笔记 / L3 事实，各带图标、条目数与占比；空库显示「库为空」）、诊断记录（累计 / error / unexpected / info + 最近 5 条）、跨层检索（L1/L2/L3 勾选 + 关键词）。数据面就是宿主只读端点 `/dev-memory/api/{status,diag,search}`（同源 fetch，零新增后端），检索仍走 `touch:false` 不提升活跃度；占比由 `src/shared.ts` 的 `layerBreakdown()` 折算（服务端与 bundle 同一份实现）。
+- **为什么放会话视图**：库根随**会话工作区**变化，参数调整与"库现在什么样"是同一件事的两个面——左右并排才能边改边看；旧设置页只能点出去跳 `/dev-memory/` 看，割裂且多一次跳转。v0.11.0 因此**移除了 `settings.section`「记忆管理」设置页**（参数不再有两个入口）。
+- 视图是常驻入口，**无条件注册**（不再用 `whileServed` 门控）：面板与参数无关，设置服务未就绪时左栏自己显示 unavailable，不会整块消失。
 
 - **字段声明**：可编辑参数由插件自己导出的 schemastery `Config`（`src/config.ts`）声明，live 字段标 `.volatile()`。DSH 0.1.7 起 `ctx.settings` 只投影**声明了 volatile 的字段**，命名空间就是 profile 条目 id（`dsh-plugin-memory-3t`），表单写入持久化到 **profile 的 `cordis.patch.yml`**——0.1.1 时代"`installSettingsSection` 注册 namespace + 写 Host 设置文档"的机制已随 0.1.7 整体移除（本插件 v0.7.1 完成迁移）。
-- **DSH 设置 →「记忆管理」**（`settings.section` 独立选项页，**v0.5.3 起为插件参数唯一编辑面**）：页面顶部提供「打开记忆面板」入口，下方是完整可编辑表单（参数只出现一次）。**v0.5.4 起移除页面顶部的「记忆库状态」卡**——其状态行（版本回溯/检索/诊断记录）与表单开关主题重合、造成"参数重复"观感；库状态（库根/粒度/条目/VCS/检索/诊断计数）回归只读面板 `/dev-memory/` 查看，设置页保持纯参数编辑面。
+- **参数面 = 会话视图左栏**（v0.11.0 前是 `settings.section` 设置页，v0.5.3 起为唯一编辑面）：完整可编辑表单只出现一次，改完保存即写 profile；库状态/诊断/检索在右栏同屏可看（v0.5.4 起设置页不再重复展示状态卡，这个"不重复"原则在会话视图里通过左右分栏继续保持：左栏只有参数，右栏只有数据）。
 - **生效方式（v0.7.1）**：volatile 字段改动**不重挂载插件**——loader 把新值提交进运行中的引用，再向插件 fiber 派发 `loader/volatile-update`，插件据此原地更新运行中 config（面板开关摘/挂路由、diag 开关与上限、nudge 开关、vcs/embedding/digest/recall/预算按引用即时生效）。`storageDir` / `scope` / `workspaceDir` 是**普通字段**（启动期库根绑定），改动会重挂载插件（等价"重启后生效"），因此刻意不进设置表单。
-- **客户端数据面（v0.7.1）**：`ctx.configForms.get('dsh-plugin-memory-3t')` 读写同一份值（旧的 `ctx.settingsScope` 已移除），并用 `whileServed([条目 id])` 注册页面——宿主没挂载本插件 / 当前 profile 没有设置服务时，页面自动摘除，不会留下永远"不可用"的空页。
+- **客户端数据面（v0.7.1 / v0.11.0）**：`ctx.configForms.get('dsh-plugin-memory-3t')` 读写同一份值（旧的 `ctx.settingsScope` 已移除）。v0.11.0 起视图无条件注册（会话视图是常驻入口，不因设置服务缺席而消失），表单自身在 `snapshot.status !== 'ready'` 或不 writable 时给出说明文案。
 - **页面归属**：`apply` 里注册 `configure({ auto: false }, ctx.fiber)`——本插件自带页面，抑制宿主按 schema 自动生成的重复页面。
 - 客户端 bundle（`client/client.js`，tsdown 构建，`dsh.client` 声明）仅在 web GUI 内加载；headless 不加载、零开销。所有设置路径 fail-open：没有 settings 服务 / 没有 loader 时静默跳过。
 
-## scope：user 全局库（v0.3）
+## 单库架构（v0.12.0）
 
-`scope: 'user'` 把记忆库从"每工作区一库"切换为"**全局一库**"（默认 `~/.memory`，可用绝对 `storageDir` 覆盖位置），所有工作区的会话共享同一份三层记忆：
-
-- 基准目录切换为**用户主目录**；相对 `storageDir` 基于主目录解析，绝对路径仍原样。
-- user 粒度**绝不改写工作区 `.gitignore`**（库在工作区外）；VCS、pack、embedding 等其余机制不变。
-- boot 块与状态（`devmemory_status.scope`）标注"全局库"，面板同样显示。
-
-## 工作区根解析（v0.3.1）
-
-`scope: workspace` 时记忆库的"工作区"按会话**真实工作区根**（DSH 规范字段 `agent.session.header.cwd`）解析，不再假设进程 cwd（旧行为：web GUI 进程 cwd 恰为用户主目录时，库会落到 `~/.memory` 而非工作区）：
+**一份记忆，所有工作区共享。** 库根恒等于 `storageDir` 的解析结果（默认 `~/.memory`，绝对路径原样），
+与会话工作区、进程 cwd 都无关：
 
 ```
-workspace 根 = config.workspaceDir（非空，显式固定）
-            ?: 会话 header.cwd（agent/created 边绑定；pre-step / turn-stopping 按 payload.agent 复绑）
-            ?: process.cwd()（headless / 无会话信息回退）
+库根 = storageDir 是绝对路径 ? storageDir : <用户主目录>/storageDir
 ```
 
-- 不同工作区的会话自动落到各自的 `<工作区>/.memory`（每工作区一库）；库根随会话切换，工具/WebUI 面板按请求时的工作区动态解析。
-- headless（无会话或会话无 header.cwd）保持旧行为（进程 cwd 基准），完全向后兼容。
-- 需要把库钉死在某个目录（如多工作区共存同一库）用 `workspaceDir` 绝对路径。
+- **不再分区**：v0.3–v0.11 的 `scope`（`workspace` 每工作区一库 / `user` 全局一库）与 `workspaceDir`
+  （工作区根覆盖）随单库一起移除。旧 profile 里留着这两个键会被忽略，不报错、不影响库根。
+- **会话工作区只剩一个用途**：`devmemory_seed` 读哪个仓库的确定性信号（git 历史 / package.json /
+  README / 顶层目录）——由会话启动边刷新 `store.sessionWorkspaceRoot`，不再影响记忆写到哪里。
+- **移除的旧机制**（随分区架构一起消失）：v0.6.5 的「库根来源守卫」（防"按进程 cwd 建出跑偏的库"，
+  失效模式已不存在）、v0.3 的 `.gitignore` 自维护（库不在工作区里）、按库根缓存 store 实例。
+- **取舍**：不同项目的记忆混在一起——检索靠标签/摘要区分项目（写入时 tags 里带项目线索），
+  好处是"我在另一个项目里学到的教训"能被当前会话直接召回。
+- 代价：多窗口/多会话**同时写同一份库**时，L1 追加与 git 提交可能交错（原"单写多读"限制依旧）。
+
+### 从多库合并过来（`dev-memory-unify`）
+
+历史上每工作区一库会散落多份 `.memory`。v0.12.0 提供了合并 CLI（幂等、可预演）：
+
+```bash
+# 预演（只出报告，不写盘）
+node bin/dev-memory-unify.mjs --target ~/.memory --source D:/work/a/.memory --source D:/work/b/.memory
+
+# 真正合并，并把旧库改名为 <旧库>.bak-<时间戳>
+node bin/dev-memory-unify.mjs --target ~/.memory --source D:/work/a/.memory --source D:/work/b/.memory --apply --archive
+```
+
+- L1 按日期文件合并行并逐行去重；L2 按相对路径合并（同路径不同内容 → 改名 `<name>--<库名>.md` 保留两份）；
+  L3 按条目 id 合并（同 id 不同内容 → 改名并改写 frontmatter `id`）；`index.json`/`vectors/` 是派生物不合并；
+- **第一个 `--source` 视为主库**：它的 `digest` / `evolve` 运行状态会搬到目标库，避免合并后立刻重跑；
+- 合并完打开一次插件（或跑任意 `devmemory_*` 工具）即重建索引与 git 初始提交。
 
 > ### ⚠ 事件勘误（v0.6.5）：`agent/session-start` **确实存在**
 >
@@ -414,12 +435,9 @@ v0.6.6 之后做了一次**真实计费口径的实测**（成本台账 `cost-me
 
 （对照 Hindsight 的"冷库/热库/服务不可达"三态判定：单一布尔会把"服务抖动"当成"已建库"从而永久静默跳过建库。我们用三态避免反向的错误——把故障当成空库。）
 
-**库根来源守卫**——`scope: workspace` 且既没有 `workspaceDir` 固定、又拿不到 `session.header.cwd` 时，库根只能是"进程 cwd 推导"的**不可信来源**（v0.6.3 库根跑偏正是这样发生的）：
-
-- **拒绝写入**（`devmemory_remember`/`note`/`link`/`forget` 及内部流水写入全部被拒，并给出可读错误 + diag `unexpected`）；
-- **读取与检索不受影响**（fail-open：仍然不打断会话）；
-- 解除方式：设置 `workspaceDir` 钉死库位，或改用 `scope: user`。
-- 形状上对应 Hindsight 的 `HINDSIGHT_MCP_HARNESS` 缺失即**拒绝启动**（"错误答案会污染数据，宁可拒绝"）——我们拒绝的是写，不是启动，因为我们的读路径不会污染数据。
+**库根来源守卫（v0.6.5，v0.12.0 已移除）**——它防的是「`scope: workspace` 且拿不到 `session.header.cwd`」时按进程 cwd 建出**跑偏的库**，做法是拒绝一切写入（读/检索照旧，fail-open）。
+单库架构下库根与会话工作区、进程 cwd 都无关（恒为 `~/.memory`），这个失效模式不存在了，守卫连同 `setWriteGuard` / `writeGuardReason` 一并删除。
+（形状上它对应 Hindsight 的 `HINDSIGHT_MCP_HARNESS` 缺失即拒绝启动——"错误答案会污染数据，宁可拒绝"。）
 
 
 
@@ -428,17 +446,18 @@ v0.6.6 之后做了一次**真实计费口径的实测**（成本台账 `cost-me
 `devmemory_*` 工具同时以 **MCP（Model Context Protocol）stdio server** 暴露，任何支持 MCP 的编码 agent（Claude Code / Codex / Cursor / …）都能直接使用**同一份本地记忆库**——补齐了对照 Hindsight（18 种 agent + MCP）最大的可移植性缺口。
 
 ```bash
-dev-memory-mcp --root D:/my/repo                    # 随插件安装的 bin
-DEV_MEMORY_ROOT=D:/my/repo dev-memory-mcp --storage-dir .memory --scope workspace
+dev-memory-mcp                                     # 随插件安装的 bin（库 = ~/.memory）
+DEV_MEMORY_ROOT=D:/my/repo dev-memory-mcp           # 只影响 seed 读哪个仓库
+dev-memory-mcp --storage-dir D:/shared/mem --tools core   # 用绝对路径钉住库位
 ```
 
 - **手写 JSON-RPC 2.0，零依赖**：**刻意不引入 `@modelcontextprotocol/sdk`**（那正是 Hindsight 的依赖之一），以保住"零运行时依赖"这一核心定位。
 - **方法**：`initialize`（回显客户端 `protocolVersion`，缺省 `2025-06-18`；`capabilities.tools` + `serverInfo` + `instructions`）、`ping`、`notifications/initialized`（静默、不应答）、`tools/list`（`{name, description, inputSchema}`，一律 object-rooted）、`tools/call`（`{content:[{type:'text',text}], isError}`）。
 - **错误语义分界（有意区分两层）**：协议层失败 → JSON-RPC `error`（未知方法 `-32601` / 参数或工具名非法 `-32602` / 内部错误 `-32603` / 坏行若能恢复出 id 则 `-32700`，否则忽略并写 stderr，**进程不死**）；**工具业务失败 → JSON-RPC `result` + `isError: true`**（MCP 惯例：工具错误是模型可见的数据，不是协议故障）。
-- **配置**：`--root` / `DEV_MEMORY_ROOT`（默认 cwd）、`--storage-dir` / `DEV_MEMORY_STORAGE_DIR`（默认 `.memory`）、`--scope workspace|user`、`--no-vcs`、`--vcs-branch`、`--embedding`、`--tools core|full`（v0.7.0，默认 `full`——MCP 客户端看不到本插件的 boot 块与 skill，逐工具粒度更稳；想让对方模型少带 ~1.1k tokens/调用时用 `--tools core`）、`-h/--help`；`--flag=value` 与 `--flag value` 都支持；退出码 0/1/2。
+- **配置**：`--root` / `DEV_MEMORY_ROOT`（**会话工作区**，默认 cwd；v0.12.0 起只给 seed 读仓库用，不再决定库根）、`--storage-dir` / `DEV_MEMORY_STORAGE_DIR`（默认 `.memory`，相对=用户主目录基准，绝对原样）、`--no-vcs`、`--vcs-branch`、`--embedding`、`--tools core|full`（v0.7.0，默认 `full`——MCP 客户端看不到本插件的 boot 块与 skill，逐工具粒度更稳；想让对方模型少带 ~1.1k tokens/调用时用 `--tools core`）、`-h/--help`；`--flag=value` 与 `--flag value` 都支持；退出码 0/1/2。（v0.12.0 删除 `--scope`。）
 - **stdout 只走协议**（日志与诊断一律 stderr）；换行分隔 JSON、请求串行处理；stdin EOF → 排空队列 → `flushVcs` → 退出 0。
 - **与 DSH 面同源**：复用同一 `MemoryStore` + `createTools`，工具文本由各工具自己的 `output.render` 产出，因此两个面输出逐字节一致。
-- **边界**：MCP 面没有 DSH 会话，故库根必须由 `--root`（或 `DEV_MEMORY_ROOT`）**显式给出**——这正是"库根来源守卫"在会话面要求的同一件事，在 MCP 面变成了必填参数。会话视图注入、pre-step 提醒、WebUI/设置页等 DSH 专属能力不在 MCP 面（MCP 只暴露工具）。
+- **边界**：MCP 面与 DSH 面**共用同一份统一库**（v0.12.0）。`--root` 只是 seed 的仓库来源，不再是库位来源；库位只由 `--storage-dir` 决定。会话视图注入、pre-step 提醒、WebUI/设置页等 DSH 专属能力不在 MCP 面（MCP 只暴露工具）。
 - 测试：`test/mcp.test.mjs` 以**真实管道** spawn 服务器跑 8 个集成用例（initialize / tools.list / 只读 call / remember→recall 往返 / `-32601` 与坏行存活 / 通知不应答 / env 与 flag 解析 / 业务失败 `isError` 与未知工具 `-32602`）。
   > ⚠ 沙箱提示：该用例需要"允许管道 stdio spawn 子进程"的环境。在 DSH 文件沙箱（read-only / workspace-write）下 `child_process.spawn` 抓管道会 `EPERM`（已文档化的沙箱边界），此时这 8 例会失败而**非**代码缺陷；在普通 shell/CI 下全绿。
 
@@ -488,7 +507,7 @@ npm test              # build + node --test（Windows 沙箱下用 --test-isolat
 - **确定性 digest（不调用 LLM）**：沉淀只处理"显式记忆词"的候选（记住/记一下…），精细沉淀依赖模型显式调用 `devmemory_remember` / `devmemory_note`（skill 引导）。模型不可用时的兜底是可靠的，但不是智能提炼。
 - **embedding 依赖本机 Ollama**：默认关闭；开启后 L2/L3 写路径调本地 Ollama（endpoint/model 可配），Ollama 不在线自动降级回 BM25（fail-open，`devmemory_status` / boot 块可见）。向量与 index.json 同为可重建派生物（`vectors/` 不入 git）。
 - **recallNudge 依赖 agent.followup**：开启后按 30–240 分钟随机间隔对根会话发一次 followup 提醒（会唤醒一轮模型调用，默认关、每会话至多一次；文案标注"非用户输入"）。不想要任何主动消息就保持默认关。
-- **WebUI 面板仅 web 会话可用**：headless 无 webServer 自动跳过；面板按 loopback 只读服务设计，不提供鉴权（本地可信环境）。GUI 无全局导航入口（v0.3 遗留）：从设置页「记忆管理」的按钮或地址栏直达 `/dev-memory/`；关闭 `webui.enabled` 后路由摘除（设置页实时生效）。
+- **WebUI 面板仅 web 会话可用**：headless 无 webServer 自动跳过；面板按 loopback 只读服务设计，不提供鉴权（本地可信环境）。入口是会话视图「记忆」右栏（v0.11+），`/dev-memory/` 独立页作为兜底；v0.11.2 起路由**恒注册**（原 `webui.enabled` 开关已废弃，不再能摘除）。
 - **索引阶段性近似**：写入只标记脏、不实时更新倒排；写入次数超 `index.rebuildAfterWrites`（默认 50）后再查询会重建。写入后的新内容在下一次重建前可能查不到（digest 去重不受影响，走扫描式比对）。
 - **git 依赖**：版本回溯需要系统安装 git（`restore` 要求 ≥ 2.23）；git 缺失/不可用时自动降级，记忆读写不受影响。git 冷启动较慢（Windows 上单次操作可达秒级），提交在后台防抖合并执行，不阻塞会话。
 - **单写多读**：同一 `.memory` 建议单进程写入；多 DSH 实例共享一库时 L1 append 与 git 提交可能交错（v0.1 遗留，v0.2 未做分布式锁）。
@@ -521,7 +540,8 @@ npm test              # build + node --test（Windows 沙箱下用 --test-isolat
 - ✅ v0.7.2 完成（session format v4 消息来源）：v4 弃用 `{kind:'plugin', plugin:<包名>}`，注入消息改用生产者自有 kind **`plugin:dsh-plugin-memory-3t`**（与 DSH 的 v3→v4 迁移为旧日志推导出的形态一致），否则整轮以 `format v4 message requires a producer-owned source kind` 失败；回归测试直接调用 DSH 自己的 `assertV4RowAdmission()` 验证新写法被接受、旧写法被拒绝
 - ✅ v0.7.3 完成（启动版本日志）：`apply` 自报 `[dev-memory] vX loaded (producer source kind ...)`——DSH loader 按 URL 缓存 ESM 模块，**重装插件但不重启 dsh 进程时跑的还是旧模块**，这行日志是识别"当前跑的是哪份代码"的唯一现场依据
 - ✅ v0.7.4 完成（meta.json 重构）：schemaVersion 2 —— 删掉 v1 写死的**外部环境**信息（绝对库根与配置快照，实测残留过 WSL 路径 `/home/kiki/dsh work space/.memory`），只保留**环境无关的库身份**（storageDir + scope）与**库自身状态**（createdAt / digest / counters），外加每次打开都刷新的诊断字段 `lastOpen`；v1 旧文件首次打开即自动迁移，环境未变时不重写（不污染记忆库自身的 git 历史）；会话状态块对"库尚未初始化"不再误报 `VCS off（git 不可用）`
-- v0.6（候选）：多库并存切换（named libraries）、recall 结果缓存与面板历史、scope 迁移工具（workspace→user 搬家）
+- ~~scope 迁移工具（workspace→user 搬家）~~ → **v0.12.0 已用 `dev-memory-unify` 落地**（并将架构改为单库）
+- （候选）：多库并存切换（named libraries）、recall 结果缓存与面板历史
 
 ## License
 

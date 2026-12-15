@@ -9,7 +9,7 @@ import { DEFAULT_CONFIG } from '../dist/config.js'
 async function makeStore(extra = {}) {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-store-'))
   const config = { ...DEFAULT_CONFIG, ...extra }
-  const store = new MemoryStore(ws, config)
+  const store = new MemoryStore(config, { baseDir: ws })
   await store.init()
   return { ws, store }
 }
@@ -25,14 +25,14 @@ test('store.init: 建三层目录 + meta + audit', async () => {
   await rm(ws, { recursive: true, force: true })
 })
 
-test('store.init: .gitignore 自维护（存在且缺 .memory 时追加）', async () => {
-  const { ws, store } = await makeStore()
+test('store.init(v0.12.0): 不再改写工作区 .gitignore（单库在用户主目录）', async () => {
+  const { ws } = await makeStore()
   await writeFile(join(ws, '.gitignore'), 'node_modules/\n')
-  // 重建 store 触发 maintainGitignore
-  const store2 = new MemoryStore(ws, DEFAULT_CONFIG)
+  // 单库架构移除了 v0.3 的 .gitignore 自维护：库不在工作区里，没有要忽略的目录
+  const store2 = new MemoryStore(DEFAULT_CONFIG, { baseDir: ws })
   await store2.init()
   const content = await readFile(join(ws, '.gitignore'), 'utf8')
-  assert.ok(content.includes('.memory'))
+  assert.equal(content, 'node_modules/\n', '.gitignore 必须保持原样')
   await rm(ws, { recursive: true, force: true })
 })
 
@@ -125,7 +125,7 @@ test('store.appendRuntime: 追加与读取', async () => {
 
 test('store(v0.10.5): counters 精确对齐（归档/删除后可回落）', async () => {
   const ws = await mkdtemp(join(tmpdir(), 'dm3t-counters-'))
-  const s1 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  const s1 = new MemoryStore({ ...DEFAULT_CONFIG }, { baseDir: ws })
   await s1.init()
   const a = await s1.remember({ kind: 'decision', content: '计数测试 A：归档后计数要回落' })
   const b = await s1.remember({ kind: 'decision', content: '计数测试 B：互链计数' })
@@ -134,7 +134,7 @@ test('store(v0.10.5): counters 精确对齐（归档/删除后可回落）', asy
   await s1.flushVcs('test: 计数测试写入')
 
   // 重新打开 → init 按磁盘现状精确对齐
-  const s2 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  const s2 = new MemoryStore({ ...DEFAULT_CONFIG }, { baseDir: ws })
   await s2.init()
   const meta2 = JSON.parse(await readFile(join(ws, '.memory', 'meta.json'), 'utf8'))
   assert.equal(meta2.counters.entriesTotal, 2)
@@ -144,7 +144,7 @@ test('store(v0.10.5): counters 精确对齐（归档/删除后可回落）', asy
   // 归档一条 → 再开 → 计数必须回落（v0.8.0 的「只增不减」会停在 2）
   assert.equal(await s2.archiveEntry(a.id, '计数测试归档'), true)
   await s2.flushVcs('test: 归档')
-  const s3 = new MemoryStore(ws, { ...DEFAULT_CONFIG })
+  const s3 = new MemoryStore({ ...DEFAULT_CONFIG }, { baseDir: ws })
   await s3.init()
   const meta3 = JSON.parse(await readFile(join(ws, '.memory', 'meta.json'), 'utf8'))
   assert.equal(meta3.counters.entriesTotal, 1, '归档后 entriesTotal 应回落到 1')
