@@ -3,6 +3,30 @@
 本文件记录 dsh-plugin-memory-3t 的版本变更。版本号与 `package.json` / `src/shared.ts`
  的 `PLUGIN_VERSION` 一致（`test/version.test.mjs` 断言），发版打 `v<version>` tag。
 
+## v0.12.1 — 2026-12-28
+
+**主题：修复 DSH 0.2.0-rc.2 下内嵌 skill `dev-memory` 加载失败。**
+
+### 根因
+- DSH 0.2.0-rc.2 的 `skills.get()` 会过 `validateDefinition()`，要求 skill 定义的 `source` 与 `provider` 都是字符串；
+- 而 `skills.register()` 只校验 name/description/invocation，且只给 `provider` 补默认值 `'runtime'`，**不补 `source`**；
+- 本插件注册 skill 时未传 `source` → 列表里能看到 `dev-memory`，一旦加载即报
+  `loaded skill "dev-memory" source must be a string`。
+
+### 修复
+- `src/skill.ts`：新增 `MEMORY_SKILL_SOURCE = 'bundled'`（与 DSH 内置打包 skill 取值对齐）与
+  `MEMORY_SKILL_PROVIDER = 'dsh-plugin-memory-3t'`（与 dsh-cua 等内置插件同样显式声明）；
+- `src/index.ts`：`ctx.skills.register(...)` 显式传 `source` / `provider`；加载报错信息不变；
+- `test/lifecycle.test.mjs`：skill 注册断言补 `source` / `provider` 为非空字符串（回归防护）。
+
+### 顺带
+- `src/unify.ts`：合并器落下最小 meta 时写 `PLUGIN_VERSION` 常量，不再硬编码 `'0.12.0'`。
+
+### 工具链自检（2026-12-28，单库 `~/.memory`）
+- `devmemory_status` / `devmemory_recall` 正常；`devmemory_remember → recall → forget(delete)` 往返通过（测试条目已删除）；
+- `devmemory_admin`（diag）/`note`/`consolidate` 可正常调用；
+- Ollama 未运行，向量检索仍降级 BM25（已知环境项，不影响使用）。
+
 ## v0.12.0 — 2026-12-14
 
 **主题：单库架构**（需求："把所有工作区的记忆整合到一起，不再分区管理，统一管理"）。

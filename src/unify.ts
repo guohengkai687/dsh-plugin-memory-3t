@@ -28,6 +28,7 @@ import { existsSync } from 'node:fs'
 import { basename, dirname, extname, join, relative } from 'node:path'
 
 import { parseFrontmatter } from './frontmatter.js'
+import { PLUGIN_VERSION } from './shared.js'
 
 /** 单个源库的合并统计。 */
 export interface UnifySourceReport {
@@ -313,7 +314,7 @@ export async function mergeLibraries(options: UnifyOptions): Promise<UnifyReport
         schemaVersion: 2,
         createdAt: now,
         updatedAt: now,
-        pluginVersion: '0.12.0',
+        pluginVersion: PLUGIN_VERSION,
         identity: { storageDir: basename(target) },
         lastOpen: { at: now, root: target, platform: process.platform, node: process.versions.node },
         digest: carryOver.digest ?? { lastRunAt: null, pending: false, retries: 0, lastError: null },

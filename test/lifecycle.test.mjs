@@ -56,6 +56,12 @@ test('lifecycle: apply 注册 skill/boot/工具/事件', async () => {
     assert.match(calls.skills[0].name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     assert.ok(calls.skills[0].content.length > 500)
     assert.deepEqual(calls.skills[0].invocation, { modelInvocable: true, userInvocable: false })
+    // v0.12.1：DSH 0.2.0-rc.2 加载 skill 时要求 source/provider 为字符串（缺 source 会报
+    // "loaded skill ... source must be a string"）；register 只默认补 provider，不补 source。
+    assert.equal(typeof calls.skills[0].source, 'string')
+    assert.ok(calls.skills[0].source.length > 0)
+    assert.equal(typeof calls.skills[0].provider, 'string')
+    assert.ok(calls.skills[0].provider.length > 0)
 
     // boot context 1 次
     assert.equal(calls.contexts.length, 1)

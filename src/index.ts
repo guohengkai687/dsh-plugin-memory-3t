@@ -43,7 +43,7 @@ import { createLlmClient, resolveLlmService, sessionRouteOf, type LlmRoute } fro
 import { NUDGE_MESSAGE, pickNudgeTarget, RecallNudgeController } from './nudge.js'
 import { approximateTokens, clampLines, clampTokens, dropReplayedPrompts, isReplayedPrompt, normalizeForDedup, renderBootBlock, renderRuntimeBlock, renderSpaceBlock, renderStatusBlock, takeWithinBudget } from './render.js'
 import { seedLibrary } from './seed.js'
-import { loadMemorySkillContent, MEMORY_SKILL_DESCRIPTION, MEMORY_SKILL_INVOCATION, MEMORY_SKILL_NAME, MEMORY_SKILL_WHEN_TO_USE } from './skill.js'
+import { loadMemorySkillContent, MEMORY_SKILL_DESCRIPTION, MEMORY_SKILL_INVOCATION, MEMORY_SKILL_NAME, MEMORY_SKILL_PROVIDER, MEMORY_SKILL_SOURCE, MEMORY_SKILL_WHEN_TO_USE } from './skill.js'
 import { MemoryStore } from './store.js'
 import { applyEffective, installDevMemorySettings, installSettingsPresentationPolicy } from './settings.js'
 import { PLUGIN_VERSION } from './shared.js'
@@ -286,6 +286,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       whenToUse: MEMORY_SKILL_WHEN_TO_USE,
       content: loadMemorySkillContent(),
       invocation: MEMORY_SKILL_INVOCATION,
+      // v0.12.1：DSH 0.2.0-rc.2 加载 skill 时要求 source/provider 为字符串；
+      // register 只默认补 provider，不补 source，缺了会在 skill 加载时报错。
+      source: MEMORY_SKILL_SOURCE,
+      provider: MEMORY_SKILL_PROVIDER,
     })
   } catch (error) {
     warn(`[dev-memory] skill 注册失败: ${error instanceof Error ? error.message : String(error)}`)
